@@ -7,7 +7,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
-import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -59,7 +58,6 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
             v.setTextViewText(R.id.widget_shop, "");
             v.setTextViewText(R.id.widget_tasks, "");
             v.setViewVisibility(R.id.widget_home, View.GONE);
-            v.setViewVisibility(R.id.widget_new_row, View.GONE);
             PendingIntent pi = PendingIntent.getActivity(ctx, 0, new Intent(ctx, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             v.setOnClickPendingIntent(R.id.widget_root_std, pi);
             return v;
@@ -171,31 +169,6 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
             v.setViewVisibility(R.id.widget_home, View.VISIBLE);
             v.setTextViewText(R.id.widget_home, homeText);
             v.setTextColor(R.id.widget_home, ink);
-        }
-
-        // „Neu vom Partner“ (wie der Neu-Chip der Startseite) – Antippen öffnet den Tag des neuesten Eintrags per Direktlink
-        JSONArray recent = root != null ? root.optJSONArray("recent") : null;
-        int recentN = root != null ? root.optInt("recentN", 0) : 0;
-        if (recentN > 0 && recent != null && recent.length() > 0) {
-            StringBuilder sb = new StringBuilder("Neu von " + root.optString("recentBy", "Partner") + ": " + recentN);
-            for (int i = 0; i < Math.min(recent.length(), 2); i++) {
-                JSONObject r = recent.optJSONObject(i);
-                if (r == null) continue;
-                String t = r.optString("text", "");
-                sb.append(i == 0 ? " – " : ", ").append(t.length() > 40 ? t.substring(0, 40) + "…" : t);
-            }
-            v.setViewVisibility(R.id.widget_new_row, View.VISIBLE);
-            v.setTextViewText(R.id.widget_new, sb.toString());
-            v.setTextViewTextSize(R.id.widget_new, TypedValue.COMPLEX_UNIT_SP, 13f * scale);
-            v.setTextColor(R.id.widget_new, ink);
-            v.setInt(R.id.widget_ic_new, "setColorFilter", accent);
-            JSONObject first = recent.optJSONObject(0);
-            String day = first != null ? first.optString("date", "") : "";
-            Intent li = new Intent(Intent.ACTION_VIEW, Uri.parse("de.familie.planer://day/" + day));
-            li.setPackage(ctx.getPackageName());
-            v.setOnClickPendingIntent(R.id.widget_new_row, PendingIntent.getActivity(ctx, 1, li, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-        } else {
-            v.setViewVisibility(R.id.widget_new_row, View.GONE);
         }
 
         PendingIntent pi = PendingIntent.getActivity(ctx, 0, new Intent(ctx, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

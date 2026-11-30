@@ -144,11 +144,27 @@ describe('E2E: App + Mahlzeiten-Flow', () => {
     await tick(60);
     const chip = () => [...document.querySelectorAll('.chip-tile')].find((c) => c.textContent?.includes('Neu'));
     expect(chip(), 'Chip „Neu“ fehlt').toBeTruthy();
+    // unter dem Glocken-Chip: neueste Einträge direkt sichtbar, Klick auf eine Zeile öffnet den Tag
+    const newCard = document.querySelector('.new-card');
+    expect(newCard, 'Neu-Karte unter dem Chip fehlt').toBeTruthy();
+    expect(newCard!.textContent).toContain('Neu von Sebastian'); // me = betty -> Partner ist Sebastian
+    expect(newCard!.textContent).toContain('E2E-Termin 1');
+    expect(newCard!.textContent).toMatch(/\d+ weitere/); // mehr als 3 Einträge -> Hinweis auf weitere
+    expect(newCard!.querySelectorAll('.line')).toHaveLength(3); // nur die neuesten 3 direkt sichtbar
+    const row = [...newCard!.querySelectorAll('.line')].find((r) => r.textContent?.includes('E2E-Termin 1'))!;
+    expect(row, 'klickbare Zeile in der Neu-Karte fehlt').toBeTruthy();
+    click(row);
+    await tick(60);
+    const ds = document.querySelector('.sheet')!;
+    expect(ds.textContent, 'Tagesblatt nach Klick auf Neu-Zeile nicht geöffnet').toContain('E2E-Termin 1');
+    click(ds.querySelector('.backdrop') ?? document.querySelector('.backdrop')!);
+    await tick(60);
     const el = chip()!;
     el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 300 }));
     el.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 120 })); // Swipe nach links
     await tick();
     expect(chip(), 'Chip wurde nicht weggewischt').toBeUndefined();
+    expect(document.querySelector('.new-card'), 'Neu-Karte verschwindet mit dem Chip nicht').toBeNull();
     expect(JSON.parse(localStorage.getItem('fp.chipOff') ?? '{}').partner).toBeGreaterThan(0); // Zahl gemerkt
   });
 
