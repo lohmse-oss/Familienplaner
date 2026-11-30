@@ -517,6 +517,56 @@ describe('Widget-Daten', () => {
     expect(day14[1].detail).toContain('Messe');
     expect(day14[3].detail).toBe('Irma · Praxis');
   });
+
+  it('home: Inhalt der Startseite (Heute/Morgen) fürs textbasierte Standard-Widget', () => {
+    const cal = buildCalendar(
+      [
+        item({ kind: 'presence', mode: 'homeoffice', persons: ['betty'], start: '2027-07-12' }),
+        item({ kind: 'presence', mode: 'trip', persons: ['sebastian'], title: 'Messe', start: '2027-07-13' }),
+        item({ kind: 'event', sub: 'arzt', title: 'Kinderarzt', time: '15:30', persons: ['irma'], start: '2027-07-12' }), // ohne owner -> (offen)
+        item({ kind: 'event', sub: 'schule', title: 'Elternabend', time: '18:00', persons: ['irma'], owner: 'betty', start: '2027-07-12' }),
+        item({ kind: 'task', title: 'Heute fällig', start: '2027-07-12', owner: 'sebastian' }),
+        item({ kind: 'meal', title: 'Nudeln', start: '2027-07-12' }),
+        item({ kind: 'birthday', title: 'Irma', start: '2010-07-13' }),
+      ],
+      data,
+    );
+    const w = buildWidgetData(cal, '2027-07-12', new Date(2027, 6, 12, 8, 5));
+    expect(w.home).toHaveLength(2);
+    const [h0, h1] = w.home;
+    expect(h0.date).toBe('2027-07-12');
+    expect(h0.head).toBe('Heute, Mo 12.07.');
+    expect(h0.who).toBe('Sebastian: Büro · Betty: Homeoffice');
+    expect(h0.cov).toBe('maybe');
+    const texts0 = h0.lines.map((l) => l.text);
+    expect(texts0[0]).toBe('Mahlzeit: Nudeln');
+    expect(texts0[1]).toMatch(/^Ida: /); // Betreuungsbedarf (Sommerferien)
+    expect(texts0).toContain('15:30 Kinderarzt · Irma (offen)');
+    expect(texts0).toContain('18:00 Elternabend · Irma (Betty)');
+    expect(texts0).toContain('Aufgabe: Heute fällig (Sebastian)');
+    // Termine nach Uhrzeit sortiert: Kinderarzt (15:30) vor Elternabend (18:00)
+    expect(texts0.indexOf('15:30 Kinderarzt · Irma (offen)')).toBeLessThan(texts0.indexOf('18:00 Elternabend · Irma (Betty)'));
+    // alert: Termin ohne Zuständigen
+    expect(h0.lines.find((l) => l.text.includes('Kinderarzt'))!.alert).toBe(true);
+    expect(h0.lines.find((l) => l.text.includes('Elternabend'))!.alert).toBeFalsy();
+    // Morgen: Dienstreise + gap -> Betreuungsbedarf als alert, Geburtstag
+    expect(h1.date).toBe('2027-07-13');
+    expect(h1.head).toBe('Morgen, Di 13.07.');
+    expect(h1.who).toBe('Sebastian: Dienstreise (verreist) · Betty: Büro'); // away gilt wie im Briefing auch für Dienstreise
+    expect(h1.cov).toBe('gap');
+    expect(h1.lines.some((l) => l.text.startsWith('Ida:') && l.alert === true)).toBe(true);
+    expect(h1.lines.map((l) => l.text)).toContain('Geburtstag: Irma');
+  });
+
+  it('home: leerer Tag -> "nichts Besonderes", Zeilen gedeckelt', () => {
+    const many = Array.from({ length: 10 }, (_, i) => item({ kind: 'event', sub: 'sonstiges', title: `T${i}`, start: '2027-07-17' }));
+    const w = buildWidgetData(buildCalendar(many, data), '2027-07-17', new Date(2027, 6, 17, 9, 0));
+    expect(w.home[0].head).toBe('Heute, Sa 17.07.');
+    expect(w.home[0].lines).toHaveLength(8); // gedeckelt auf HOME_LINE_CAP
+    const w2 = buildWidgetData(buildCalendar([], data), '2027-07-17', new Date(2027, 6, 17, 9, 0));
+    expect(w2.home[0].lines).toEqual([{ text: 'Heute nichts Besonderes.' }]);
+    expect(w2.home[1].lines).toEqual([{ text: 'Morgen nichts Besonderes.' }]);
+  });
 });
 
 describe('Änderungs-Hinweise', () => {
