@@ -155,7 +155,10 @@ async function invite(req: Request, env: Env, role: Role): Promise<Response> {
   }
   const v = validInvite(body);
   if (!v.ok) return json({ error: v.error }, 400);
-  if (!env.SEND_EMAIL || !env.INVITE_FROM) return json({ error: 'Einladungen nicht konfiguriert (SEND_EMAIL/INVITE_FROM fehlt)' }, 503);
+  if (!env.SEND_EMAIL || !env.INVITE_FROM) {
+    const missing = [!env.SEND_EMAIL ? 'send_email-Binding (wrangler.toml)' : '', !env.INVITE_FROM ? 'Secret INVITE_FROM (wrangler secret put INVITE_FROM)' : ''].filter(Boolean).join(' + ');
+    return json({ error: `Einladungen nicht konfiguriert – fehlt: ${missing}` }, 503);
+  }
   const p: InvitePayload = v.value;
   const mail = inviteMail(p);
   const ics = toIcs({

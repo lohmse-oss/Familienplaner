@@ -45,6 +45,32 @@
         android:layout_marginTop="6dp"
         android:textSize="14sp" />
 
+    <!-- „Neu vom Partner“ (wie der Neu-Chip der Startseite) – Antippen öffnet den Tag des neuesten Eintrags in der App -->
+    <LinearLayout
+        android:id="@+id/widget_new_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/widget_ic_new"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:contentDescription="@string/widget_standard_new"
+            android:src="@drawable/ic_widget_bell" />
+
+        <TextView
+            android:id="@+id/widget_new"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:textSize="13sp" />
+    </LinearLayout>
+
     <!-- Inhalt der Startseite (Heute/Morgen: Wer-Zeile + Einträge), Zeilenanzahl richtet sich nach der Widget-Höhe -->
     <TextView
         android:id="@+id/widget_home"

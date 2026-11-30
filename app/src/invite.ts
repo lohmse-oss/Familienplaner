@@ -12,7 +12,7 @@ export async function sendInvite(it: Item, to: string): Promise<void> {
     body: JSON.stringify(invitePayload(it, to, me)),
   });
   const data = (await res.json().catch(() => null)) as { error?: string } | null;
-  if (!res.ok) throw new Error(data?.error ?? `Server ${res.status}`);
+  if (!res.ok) throw new Error(data?.error ? `${data.error} (HTTP ${res.status})` : `HTTP ${res.status} – keine Fehlermeldung vom Server`);
 }
 
 /** Einladung nach dem Speichern versuchen und das Ergebnis als Hinweis-Banner melden. */

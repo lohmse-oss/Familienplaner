@@ -30,6 +30,13 @@ npx wrangler deploy                            # gibt die Adresse https://famili
 npx wrangler deploy
 ```
 
+**Fehlersuche Termineinladung** (App meldet z. B. „Einladung nicht gesendet“ mit HTTP-Code/Fehlercode):
+* Worker wirklich neu deployt? `cd worker && npx wrangler deploy` – sonst antwortet `/api/invite` mit 404.
+* Secret gesetzt? `npx wrangler secret list` muss `INVITE_FROM` zeigen; sonst 503 mit genauer Angabe, was fehlt.
+* Im Dashboard: Email Routing der Absender-Domain aktiv, Custom Address verifiziert, DKIM eingerichtet.
+* **Gratis-Tarif:** Ohne vollständiges Email-Sending-Onboarding der Domain darf nur an *verifizierte Destination Addresses* gesendet werden – eine externe Adresse wie …@gmail.com wird dann mit `E_RECIPIENT_PLAN_RESTRICTED` abgelehnt (Empfänger im Dashboard als Destination Address hinzufügen oder Domain onboarden).
+* Live-Fehlercode im Worker-Log: `npx wrangler tail` während des Testversands.
+
 ## 2. APK bauen und installieren
 Der Build läuft in GitHub Actions (`.github/workflows/android.yml`) – lokal ist kein Android Studio nötig.
 * Jeder Push baut die APK → *Actions* → Lauf öffnen → Artefakt **familienplaner-apk**.

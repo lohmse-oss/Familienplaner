@@ -4,6 +4,7 @@ import { MODE_LABEL, PARENTS, PERSONS, type Item, type Kind, type PersonId } fro
 import { isDormant } from './recur';
 import { dayTag, needsOwner, timeOn } from './calendar';
 import { mealOn } from './meals';
+import { describeChange, verbOf } from './describe';
 
 export type WidgetStyle = 'dark' | 'light' | 'glass' | 'transparent';
 
@@ -36,6 +37,9 @@ export interface WidgetData {
   taskToday: number; // davon heute fällig
   taskOverdue: number; // davon überfällig (vor heute)
   home: WidgetHomeDay[]; // heute + morgen: Inhalt der Startseite (Wer-Zeile + Einträge) – Standard-Widget (Text)
+  recentBy: string; // Name des Partners für die „Neu“-Zeile (z. B. „Betty“)
+  recentN: number; // „Neu vom Partner“: Anzahl (letzte 7 Tage)
+  recent: { date: string; text: string }[]; // neueste zuerst (max. 5) – „Neu“-Chip der Startseite; date = Tag des Eintrags (Klick-Ziel)
 }
 export interface WidgetHomeLine {
   text: string; // fertige Zeile, z. B. "15:00 Kinderarzt · Irma (Betty)"
@@ -127,7 +131,7 @@ function homeDay(cal: Calendar, date: string, todayStr: string): WidgetHomeDay {
 }
 
 /** Daten für das Homescreen-Widget (und Android Auto). Reine Funktion, damit sie testbar bleibt. */
-export function buildWidgetData(cal: Calendar, today: string, now: Date, style: WidgetStyle = 'dark', scales: WidgetScales = DEFAULT_WIDGET_SCALES): WidgetData {
+export function buildWidgetData(cal: Calendar, today: string, now: Date, style: WidgetStyle = 'dark', scales: WidgetScales = DEFAULT_WIDGET_SCALES, me: PersonId = 'sebastian'): WidgetData {
   const days: WidgetDay[] = [];
   const entries: WidgetEntry[] = [];
   for (let i = 0; i < HORIZON; i++) {
@@ -153,5 +157,12 @@ export function buildWidgetData(cal: Calendar, today: string, now: Date, style: 
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
   const home = [homeDay(cal, today, today), homeDay(cal, addDays(today, 1), today)];
-  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, shop, taskList, taskN: tasks.length, taskToday, taskOverdue, home };
+  // „Neu vom Partner“ wie auf der Startseite: neu angelegt (nicht nur geändert) in den letzten 7 Tagen
+  const partner = me === 'betty' ? 'sebastian' : 'betty';
+  const recent = cal.items
+    .filter((i) => !i.deleted && i.by === partner && verbOf(i) === 'new' && describeChange(i) && i.updated > now.getTime() - 7 * 864e5)
+    .sort((a, b) => b.updated - a.updated)
+    .slice(0, 5)
+    .map((i) => ({ date: i.start, text: describeChange(i)!.text }));
+  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, shop, taskList, taskN: tasks.length, taskToday, taskOverdue, home, recentBy: PERSONS[partner].name, recentN: recent.length, recent };
 }

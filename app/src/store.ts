@@ -478,7 +478,7 @@ function scheduleSoon() {
   clearTimeout(schedTimer);
   schedTimer = setTimeout(() => {
     void scheduleNotifications(getCalendar(), settings.notify).catch(() => {});
-    void pushWidget(getCalendar(), settings.widgetStyle, settings.widgetScale).catch(() => {});
+    void pushWidget(getCalendar(), settings.widgetStyle, settings.widgetScale, settings.me).catch(() => {});
   }, 1500);
 }
 

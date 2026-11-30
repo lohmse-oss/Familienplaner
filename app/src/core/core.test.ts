@@ -8,7 +8,7 @@ import { marksOf } from './layers';
 import { relevant } from './filter';
 import { search, parseDateQuery } from './search';
 import { parseLink } from '../links';
-import { buildWidgetData } from './widget';
+import { buildWidgetData, DEFAULT_WIDGET_SCALES } from './widget';
 import { overview } from './overview';
 import { isDormant, isDueSoon, nextDue, remindFrom } from './recur';
 import { bridgeTips, bridgeYear } from './tips';
@@ -566,6 +566,30 @@ describe('Widget-Daten', () => {
     const w2 = buildWidgetData(buildCalendar([], data), '2027-07-17', new Date(2027, 6, 17, 9, 0));
     expect(w2.home[0].lines).toEqual([{ text: 'Heute nichts Besonderes.' }]);
     expect(w2.home[1].lines).toEqual([{ text: 'Morgen nichts Besonderes.' }]);
+  });
+
+  it('recent: „Neu vom Partner“ (neue Einträge der letzten 7 Tage, neueste zuerst) fürs Standard-Widget', () => {
+    const now = new Date(2027, 6, 12, 8, 5);
+    const cal = buildCalendar(
+      [
+        item({ kind: 'event', sub: 'arzt', title: 'Kinderarzt', persons: ['irma'], start: '2027-07-12', time: '15:30', by: 'betty', created: now.getTime() - 3600e3, updated: now.getTime() - 3599e3 }),
+        item({ kind: 'presence', mode: 'vacation', title: 'Ostsee', persons: ['betty'], start: '2027-07-20', end: '2027-07-25', by: 'betty', created: now.getTime() - 7200e3, updated: now.getTime() - 7199.5e3 }),
+        item({ kind: 'task', title: 'Alt', start: '2027-07-01', by: 'betty', created: now.getTime() - 8 * 864e5, updated: now.getTime() - 8 * 864e5 + 1000 }), // älter als 7 Tage
+        item({ kind: 'event', sub: 'schule', title: 'Geändert', start: '2027-07-11', by: 'betty', created: now.getTime() - 3600e3, updated: now.getTime() - 1000 }), // edit, nicht neu
+        item({ kind: 'event', sub: 'arzt', title: 'Gelöscht', start: '2027-07-12', by: 'betty', deleted: true, created: now.getTime() - 1000, updated: now.getTime() - 500 }),
+        item({ kind: 'event', sub: 'arzt', title: 'Eigener', start: '2027-07-12', by: 'sebastian', created: now.getTime() - 1000, updated: now.getTime() - 500 }),
+      ],
+      data,
+    );
+    const w = buildWidgetData(cal, '2027-07-12', now); // me = sebastian (Default) -> Partner ist Betty
+    expect(w.recentBy).toBe('Betty');
+    expect(w.recentN).toBe(2);
+    expect(w.recent.map((r) => r.text)).toEqual([expect.stringContaining('Kinderarzt'), expect.stringContaining('Ostsee')]); // neueste zuerst
+    expect(w.recent[0].date).toBe('2027-07-12'); // Klick-Ziel des Widgets
+    const w2 = buildWidgetData(cal, '2027-07-12', now, 'dark', DEFAULT_WIDGET_SCALES, 'betty');
+    expect(w2.recentBy).toBe('Sebastian');
+    expect(w2.recentN).toBe(1); // nur der eigene Eintrag von Sebastian
+    expect(w2.recent[0].text).toContain('Eigener');
   });
 });
 
