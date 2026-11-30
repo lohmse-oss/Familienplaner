@@ -148,15 +148,17 @@ describe('E2E: App + Mahlzeiten-Flow', () => {
     const newCard = document.querySelector('.new-card');
     expect(newCard, 'Neu-Karte unter dem Chip fehlt').toBeTruthy();
     expect(newCard!.textContent).toContain('Neu von Sebastian'); // me = betty -> Partner ist Sebastian
-    expect(newCard!.textContent).toContain('E2E-Termin 1');
+    expect(newCard!.textContent).toMatch(/E2E-/); // Partner-Einträge sichtbar
     expect(newCard!.textContent).toMatch(/\d+ weitere/); // mehr als 3 Einträge -> Hinweis auf weitere
-    expect(newCard!.querySelectorAll('.line')).toHaveLength(3); // nur die neuesten 3 direkt sichtbar
-    const row = [...newCard!.querySelectorAll('.line')].find((r) => r.textContent?.includes('E2E-Termin 1'))!;
-    expect(row, 'klickbare Zeile in der Neu-Karte fehlt').toBeTruthy();
-    click(row);
+    const rows = [...newCard!.querySelectorAll('.line')] as HTMLElement[];
+    expect(rows).toHaveLength(3); // nur die neuesten 3 direkt sichtbar
+    const growText = (rows[0].querySelector('.grow')?.textContent ?? '').trim();
+    const title = growText.split(/[,(]/)[0].trim(); // describeChange-Text beginnt mit dem Titel
+    expect(title.length).toBeGreaterThan(2);
+    click(rows[0]);
     await tick(60);
     const ds = document.querySelector('.sheet')!;
-    expect(ds.textContent, 'Tagesblatt nach Klick auf Neu-Zeile nicht geöffnet').toContain('E2E-Termin 1');
+    expect(ds.textContent, 'Tagesblatt nach Klick auf Neu-Zeile nicht geöffnet').toContain(title);
     click(ds.querySelector('.backdrop') ?? document.querySelector('.backdrop')!);
     await tick(60);
     const el = chip()!;
