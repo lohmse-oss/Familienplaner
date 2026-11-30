@@ -96,6 +96,7 @@ h1, h2, h3 { margin: 0; }
 .strip2 .q { display: flex; align-items: center; justify-content: center; gap: 1px; font-size: 10px; line-height: 1; border-radius: 6px; background: #1A2030; }
 .strip2 .q .late { color: var(--gap); }
 .home-chips { display: flex; gap: 8px; margin-bottom: 10px; }
+.new-card .card-head { cursor: pointer; }
 .chip-tile { flex: 1; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6px; border: 1.5px solid var(--line); background: var(--card); border-radius: 14px; padding: 8px 6px; cursor: pointer; }
 .chip-tile svg { width: 16px; height: 16px; }
 .chip-tile { touch-action: pan-y; user-select: none; }
