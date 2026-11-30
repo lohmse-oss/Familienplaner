@@ -143,3 +143,94 @@ describe('Worker', () => {
     expect((await call(e2, '/api/sync', { method: 'POST', body: '{}', code: '' })).status).toBe(401);
   });
 });
+
+describe('Termineinladung (/api/invite)', () => {
+  const body = () =>
+    JSON.stringify({
+      to: 'oma@example.de',
+      sender: 'Sebastian',
+      item: { id: 'ev1', title: 'Kinderarzt U8', start: '2027-03-10', end: '2027-03-10', time: '15:00', endTime: '15:30', persons: ['Ida'], place: 'Praxis Dr. M.', note: 'Impfpass mitbringen' },
+    });
+  const mailEnv = (captured: unknown[], fail = false): Env => ({
+    DB: fakeD1(),
+    FAMILY_CODE: 'geheim',
+    READ_CODE: 'nurlesen',
+    INVITE_FROM: 'planer@example.de',
+    SEND_EMAIL: {
+      send: async (m: unknown) => {
+        captured.push(m);
+        if (fail) {
+          const e = new Error('SMTP abgelehnt') as Error & { code: string };
+          e.code = 'E_DELIVERY_FAILED';
+          throw e;
+        }
+        return { messageId: 'm1' };
+      },
+    },
+  });
+
+  it('sendet Einladung mit ICS-Anhang (METHOD:REQUEST)', async () => {
+    const sent: unknown[] = [];
+    const r = await call(mailEnv(sent), '/api/invite', { method: 'POST', body: body() });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ ok: true, messageId: 'm1' });
+    expect(sent).toHaveLength(1);
+    const m = sent[0] as { from: { email: string; name: string }; to: string; subject: string; text: string; attachments: { content: string; filename: string; type: string; disposition: string }[] };
+    expect(m.from).toEqual({ email: 'planer@example.de', name: 'Familienplaner' });
+    expect(m.to).toBe('oma@example.de');
+    expect(m.subject).toContain('Einladung: Kinderarzt U8');
+    expect(m.text).toContain('Ort: Praxis Dr. M.');
+    expect(m.text).toContain('Betroffen: Ida');
+    expect(m.text).toContain('Notiz: Impfpass mitbringen');
+    expect(m.attachments).toHaveLength(1);
+    expect(m.attachments[0].filename).toBe('termin.ics');
+    expect(m.attachments[0].disposition).toBe('attachment');
+    expect(m.attachments[0].type).toContain('text/calendar');
+    expect(m.attachments[0].type).toContain('method=REQUEST');
+    expect(m.attachments[0].content).toContain('BEGIN:VCALENDAR');
+    expect(m.attachments[0].content).toContain('METHOD:REQUEST');
+    expect(m.attachments[0].content).toContain('UID:ev1@familienplaner');
+    expect(m.attachments[0].content).toContain('DTSTART;TZID=Europe/Berlin:20270310T150000');
+    expect(m.attachments[0].content).toContain('DTEND;TZID=Europe/Berlin:20270310T153000');
+    expect(m.attachments[0].content).toContain('SUMMARY:Kinderarzt U8');
+    expect(m.attachments[0].content).toContain('LOCATION:Praxis Dr. M.');
+  });
+
+  it('Auth: falscher Code 401, Lesecode 403 (darf keine Einladungen senden)', async () => {
+    const e = mailEnv([]);
+    expect((await call(e, '/api/invite', { method: 'POST', body: body(), code: 'falsch' })).status).toBe(401);
+    expect((await call(e, '/api/invite', { method: 'POST', body: body(), code: 'nurlesen' })).status).toBe(403);
+  });
+
+  it('Validierung: ungültige E-Mail / kaputter Termin / kaputtes JSON -> 400, nichts gesendet', async () => {
+    const sent: unknown[] = [];
+    const e = mailEnv(sent);
+    const item = JSON.parse(body()).item;
+    expect((await call(e, '/api/invite', { method: 'POST', body: JSON.stringify({ to: 'kaputt', item }) })).status).toBe(400);
+    expect((await call(e, '/api/invite', { method: 'POST', body: JSON.stringify({ to: 'a@b.de', item: { id: 'x', start: 'kaputt', end: '2027-03-10', persons: [] } }) })).status).toBe(400);
+    expect((await call(e, '/api/invite', { method: 'POST', body: 'kein json' })).status).toBe(400);
+    expect(sent).toHaveLength(0);
+  });
+
+  it('ohne SEND_EMAIL/INVITE_FROM -> 503 mit klarem Fehler', async () => {
+    const r = await call({ DB: fakeD1(), FAMILY_CODE: 'geheim' } as Env, '/api/invite', { method: 'POST', body: body() });
+    expect(r.status).toBe(503);
+    expect((await r.json() as { error: string }).error).toContain('nicht konfiguriert');
+  });
+
+  it('Sendefehler der Mail-API wird als 502 mit Fehlercode gemeldet', async () => {
+    const r = await call(mailEnv([], true), '/api/invite', { method: 'POST', body: body() });
+    expect(r.status).toBe(502);
+    expect((await r.json() as { error: string }).error).toContain('E_DELIVERY_FAILED');
+  });
+
+  it('Rate-Limit: nach 30 Einladungen pro Stunde und IP -> 429', async () => {
+    const e = mailEnv([]);
+    const ip = '203.0.113.7';
+    let last = 0;
+    for (let i = 0; i < 30; i++) last = (await call(e, '/api/invite', { method: 'POST', body: body(), ip })).status;
+    expect(last).toBe(200);
+    expect((await call(e, '/api/invite', { method: 'POST', body: body(), ip })).status).toBe(429);
+    expect((await call(e, '/api/invite', { method: 'POST', body: body(), ip: '203.0.113.8' })).status).toBe(200); // andere IP nicht betroffen
+  });
+});

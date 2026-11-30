@@ -134,6 +134,7 @@ Tippen öffnet die App. Die App legt die Daten für die nächsten 14 Tage ab; da
 ## Ergänzende Infos zu Terminen
 Termine und Events haben neben Titel, Datum und Uhrzeit: **Uhrzeit bis, Ort** (öffnet Karten), **Kontakt/Telefon** (tippen wählt), **Link** und **Notiz**; Aufgaben haben eine Notiz.
 Die Infos stehen unter dem Eintrag im Wochenplan und im Tagesblatt, in den Hinweisen an den Partner und im Widget (Ort).
+Beim Anlegen/Bearbeiten eines **Termins** kann optional eine **E-Mail-Adresse** eingetragen werden („Einladung an E-Mail senden“): Beim Speichern sendet der Server (`POST /api/invite`, nur Vollzugriff, rate-limitiert 30/h pro IP) eine Mail mit `.ics`-Anhang (`METHOD:REQUEST` – der Empfänger kann im Kalender zusagen/ablehnen) über Cloudflare Email Sending; Absender ist das Secret `INVITE_FROM` (verifizierte Custom Address). Die Adresse wird **nicht** mit dem Eintrag gespeichert/synchronisiert. Ergebnis (gesendet / Fehler) erscheint als Hinweis-Banner. Ohne konfiguriertes Email Sending antwortet der Server 503.
 
 ## Urlaub korrekt zählen
 Gezählt werden nur Arbeitstage: **ohne Wochenenden und Feiertage**; **24.12. und 31.12. zählen als halber Tag** (sofern Arbeitstag).
@@ -145,7 +146,7 @@ Betreuungslücken 14 und 3 Tage vorher · Aufgaben · Geburtstage. Phase 2: Sofo
 
 ## Technik
 * **App:** Preact + TypeScript, als Android-APK über Capacitor. Local-first: alles funktioniert offline.
-* **Backend:** Cloudflare Worker + D1 (SQLite). Sync per Last-Write-Wins, Zugang über gemeinsamen Familiencode.
+* **Backend:** Cloudflare Worker + D1 (SQLite). Sync per Last-Write-Wins, Zugang über gemeinsamen Familiencode; Termineinladungen per E-Mail über Cloudflare Email Sending (`send_email`-Binding + Secret `INVITE_FROM`).
 * **Farben:** Sebastian Marine/Petrol · Betty Beere · Ida Flieder · Irma Koralle.
 
 ## Etappen

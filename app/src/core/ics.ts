@@ -18,6 +18,85 @@ const unescape = (s: string) => s.replace(/\\n/gi, '\n').replace(/\\,/g, ',').re
 const d8 = (s: string) => `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
 const hm = (t: string) => `${t.slice(0, 2)}:${t.slice(2, 4)}`;
 
+/* ---------- ICS-Export (Termineinladung) ---------- */
+
+export interface IcsInvite {
+  uid: string;
+  title: string;
+  start: string; // YYYY-MM-DD
+  end: string; // YYYY-MM-DD, inklusive
+  time?: string; // HH:MM
+  endTime?: string; // HH:MM
+  place?: string;
+  contact?: string;
+  link?: string;
+  note?: string;
+  persons?: string[]; // aufgelöste Namen
+  recur?: 'weekly' | 'monthly';
+}
+
+const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+
+/** RFC 5545: Inhaltszeilen auf max. 75 Oktette falten, nie mitten in einem UTF-8-Zeichen. */
+const fold = (line: string): string => {
+  const bytes = new TextEncoder().encode(line);
+  if (bytes.length <= 75) return line;
+  const dec = new TextDecoder();
+  const parts: string[] = [];
+  let start = 0;
+  let width = 75;
+  while (start < bytes.length) {
+    let end = Math.min(start + width, bytes.length);
+    while (end > start && (bytes[end] & 0xc0) === 0x80) end--; // zurück auf den Anfang des Zeichens
+    parts.push(dec.decode(bytes.subarray(start, end)));
+    start = end;
+    width = 74; // das führende Leerzeichen der Folgezeile zählt zu den 75 Oktetten
+  }
+  return parts.join('\r\n ');
+};
+
+const stamp = (d: Date) =>
+  `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}` +
+  `T${String(d.getUTCHours()).padStart(2, '0')}${String(d.getUTCMinutes()).padStart(2, '0')}${String(d.getUTCSeconds()).padStart(2, '0')}Z`;
+
+/**
+ * ICS-Kalenderdatei für eine Termineinladung (VCALENDAR mit METHOD:REQUEST, damit der Empfänger
+ * im Kalender zusagen/ablehnen kann). Uhrzeiten als Europe/Berlin (lokal – so liest der Parser sie wieder ein).
+ */
+export function toIcs(v: IcsInvite, now = new Date()): string {
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Familienplaner//Termineinladung//DE',
+    'CALSCALE:GREGORIAN',
+    'METHOD:REQUEST',
+    'BEGIN:VEVENT',
+    `UID:${v.uid}@familienplaner`,
+    `DTSTAMP:${stamp(now)}`,
+  ];
+  if (v.time) {
+    lines.push(`DTSTART;TZID=Europe/Berlin:${v.start.replace(/-/g, '')}T${v.time.replace(':', '')}00`);
+    if (v.start === v.end) {
+      if (v.endTime) lines.push(`DTEND;TZID=Europe/Berlin:${v.end.replace(/-/g, '')}T${v.endTime.replace(':', '')}00`);
+      else lines.push('DURATION:PT1H'); // ohne End-Uhrzeit: einstündiger Termin
+    } else {
+      lines.push(`DTEND;TZID=Europe/Berlin:${v.end.replace(/-/g, '')}T${(v.endTime ?? v.time).replace(':', '')}00`);
+    }
+  } else {
+    lines.push(`DTSTART;VALUE=DATE:${v.start.replace(/-/g, '')}`);
+    lines.push(`DTEND;VALUE=DATE:${addDays(v.end, 1).replace(/-/g, '')}`); // Allday: DTEND ist exklusiv
+  }
+  if (v.recur) lines.push(`RRULE:FREQ=${v.recur === 'weekly' ? 'WEEKLY' : 'MONTHLY'}`);
+  lines.push(`SUMMARY:${esc(v.title)}`);
+  if (v.place) lines.push(`LOCATION:${esc(v.place)}`);
+  if (v.contact) lines.push(`CONTACT:${esc(v.contact)}`);
+  const desc = [v.persons?.length ? `Betroffen: ${v.persons.join(', ')}` : '', v.note ?? ''].filter(Boolean).join('\n');
+  if (desc) lines.push(`DESCRIPTION:${esc(desc)}`);
+  if (v.link) lines.push(`URL:${v.link}`);
+  lines.push('END:VEVENT', 'END:VCALENDAR');
+  return lines.map(fold).join('\r\n') + '\r\n';
+}
+
 export function parseIcs(text: string): IcsEvent[] {
   // Zeilenfaltung auflösen: Fortsetzungszeilen beginnen mit Leerzeichen/TAB
   const lines: string[] = [];

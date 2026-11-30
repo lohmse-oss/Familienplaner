@@ -1,5 +1,7 @@
 import { useUiState } from '../resume';
 import { ALL, CHILDREN, EVERY_LABEL, LEAD_LABEL, MODE_LABEL, PARENTS, PERSONS, RECUR_LABEL, SUB_LABEL, type EventSub, type Every, type Item, type Lead, type Kind, type Mode, type PersonId, type Recur } from '../core/types';
+import { EMAIL_RE } from '../core/invite';
+import { sendInviteNotice } from '../invite';
 import { deleteItem, newId, saveItem, useStore, withUndo } from '../store';
 import { describeChange } from '../core/describe';
 import { Overlap } from './Overlap';
@@ -75,6 +77,8 @@ export function EditSheet({ initial, onClose }: { initial: Partial<Item> & { kin
   }), { clearOnUnmount: true, accept: (x) => x.kind === k && (initial.id ? x.id === initial.id : !x.created) });
   const set = (patch: Partial<Item>) => setD((x) => ({ ...x, ...patch }));
   const [coverBy, setCoverBy] = useUiState('edit.coverBy', '', { clearOnUnmount: true });
+  // E-Mail-Adresse für die Termineinladung (nur lokal, wird nicht mit dem Eintrag gespeichert)
+  const [inviteTo, setInviteTo] = useUiState('edit.inviteTo', '', { clearOnUnmount: true });
 
   // Übernahme-Anfrage an den Partner (nur Eltern)
   const me = settings.me;
@@ -147,6 +151,7 @@ export function EditSheet({ initial, onClose }: { initial: Partial<Item> & { kin
       k === 'care' && isNew && coverBy.trim() ? { id: newId(), kind: 'cover', updated: 0, title: coverBy.trim(), persons: out.persons.filter((p) => CHILDREN.includes(p)), start: out.start, end: out.end } : null;
     // Bestätigung: was genau gespeichert wurde, mit „Rückgängig“
     withUndo(label, () => { saveItem(out); if (cover) saveItem(cover); }, `${describeChange({ ...out, updated: 0 })?.text}${cover ? ` · Betreuung durch ${cover.title}` : ''}`);
+    if (k === 'event' && inviteTo.trim()) sendInviteNotice(out, inviteTo); // Termineinladung an die eingetragene E-Mail-Adresse
     onClose();
   };
   const remove = () => {
@@ -234,6 +239,19 @@ export function EditSheet({ initial, onClose }: { initial: Partial<Item> & { kin
               onChange={(v) => set({ recur: (v[0] || undefined) as Recur | undefined, end: d.start })}
             />
             {d.recur && d.end <= d.start && <p class="hint">Ohne Enddatum wiederholt sich der Termin bis zum Anzeigelimit (400 Tage ab erstem Vorkommen).</p>}
+            {!readOnly && (
+              <>
+                <label>Einladung an E-Mail senden (optional)</label>
+                <input type="email" inputMode="email" placeholder="z. B. oma@example.de" value={inviteTo} onInput={(e) => setInviteTo((e.target as HTMLInputElement).value)} />
+                <p class={`hint${inviteTo.trim() && !EMAIL_RE.test(inviteTo.trim()) ? ' neg' : ''}`}>
+                  {inviteTo.trim()
+                    ? EMAIL_RE.test(inviteTo.trim())
+                      ? `Beim Speichern wird eine Termineinladung (Kalenderdatei .ics) an ${inviteTo.trim()} gesendet.`
+                      : 'Keine gültige E-Mail-Adresse – es wird keine Einladung gesendet.'
+                    : 'Beim Speichern wird zusätzlich eine Termineinladung mit Kalenderdatei (.ics) an diese Adresse gesendet.'}
+                </p>
+              </>
+            )}
           </>
         )}
 

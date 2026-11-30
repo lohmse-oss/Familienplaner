@@ -14,3 +14,10 @@ database_name = "familienplaner"
 database_id = "24e028b6-205d-4543-b030-8c3df6dcc0ea"
 
 # Familiencode als Secret setzen:  npx wrangler secret put FAMILY_CODE
+
+# Termineinladungen per E-Mail (Cloudflare Email Sending):
+# 1) Cloudflare-Dashboard: Email Routing für die Absender-Domain aktivieren und eine
+#    Custom Address anlegen + verifizieren (z. B. familienplaner@deine-domain.de)
+# 2) Absender-Adresse als Secret setzen:  npx wrangler secret put INVITE_FROM
+[[send_email]]
+name = "SEND_EMAIL"

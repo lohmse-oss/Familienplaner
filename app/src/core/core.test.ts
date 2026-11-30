@@ -13,7 +13,8 @@ import { overview } from './overview';
 import { isDormant, isDueSoon, nextDue, remindFrom } from './recur';
 import { bridgeTips, bridgeYear } from './tips';
 import { gapRuns, nextGap } from './gaps';
-import { parseIcs } from './ics';
+import { parseIcs, toIcs } from './ics';
+import { EMAIL_RE, inviteMail, invitePayload, validInvite, whenText } from './invite';
 import { planPresence } from './presence';
 import { buildNotices } from './notify';
 import { budget, vacationReport } from './report';
@@ -806,5 +807,116 @@ describe('Mahlzeiten (fortlaufende Liste, Pool, Tauschen)', () => {
     expect(search(items, 'pool', '2027-07-11')).toHaveLength(1);
     expect(describeChange(m('p', '2027-07-08', { pool: true, title: 'Suppe' }))!.text).toContain('Mahlzeit: Suppe');
     expect(describeChange(m('p', '2027-07-08', { pool: true, title: 'Suppe' }))!.text).toContain('(Pool)');
+  });
+});
+
+describe('ICS-Export (toIcs) – Termineinladung', () => {
+  const now = new Date(Date.UTC(2027, 0, 5, 10, 30, 0));
+  it('Termin mit Uhrzeit: METHOD:REQUEST, TZID Europe/Berlin, DTSTART/DTEND, alle Felder', () => {
+    const ics = toIcs({ uid: 'ev1', title: 'Kinderarzt U8', start: '2027-03-10', end: '2027-03-10', time: '15:00', endTime: '15:30', place: 'Praxis Dr. M., Markt 3', contact: '0371 123456', link: 'https://example.de', note: 'Impfpass\nmitbringen', persons: ['Ida'] }, now);
+    expect(ics).toContain('BEGIN:VCALENDAR\r\nVERSION:2.0');
+    expect(ics).toContain('METHOD:REQUEST');
+    expect(ics).toContain('UID:ev1@familienplaner');
+    expect(ics).toContain('DTSTAMP:20270105T103000Z');
+    expect(ics).toContain('DTSTART;TZID=Europe/Berlin:20270310T150000');
+    expect(ics).toContain('DTEND;TZID=Europe/Berlin:20270310T153000');
+    expect(ics).not.toContain('DURATION');
+    expect(ics).toContain('SUMMARY:Kinderarzt U8');
+    expect(ics).toContain('LOCATION:Praxis Dr. M.\\, Markt 3');
+    expect(ics).toContain('CONTACT:0371 123456');
+    expect(ics).toContain('DESCRIPTION:Betroffen: Ida\\nImpfpass\\nmitbringen');
+    expect(ics).toContain('URL:https://example.de');
+    expect(ics.endsWith('END:VCALENDAR\r\n')).toBe(true);
+  });
+  it('ohne End-Uhrzeit: DURATION PT1H; Allday: VALUE=DATE mit exklusivem DTEND (+1 Tag)', () => {
+    const timed = toIcs({ uid: 'a', title: 'X', start: '2027-03-10', end: '2027-03-10', time: '09:00' }, now);
+    expect(timed).toContain('DURATION:PT1H');
+    const allday = toIcs({ uid: 'b', title: 'Fest', start: '2027-05-01', end: '2027-05-03' }, now);
+    expect(allday).toContain('DTSTART;VALUE=DATE:20270501');
+    expect(allday).toContain('DTEND;VALUE=DATE:20270504'); // exklusiv
+    const oneDay = toIcs({ uid: 'c', title: 'Fest', start: '2027-05-01', end: '2027-05-01' }, now);
+    expect(oneDay).toContain('DTEND;VALUE=DATE:20270502');
+  });
+  it('mehrtägig mit Uhrzeit: DTEND am letzten Tag; Wiederholung -> RRULE', () => {
+    const multi = toIcs({ uid: 'm', title: 'Festival', start: '2027-07-10', end: '2027-07-12', time: '18:00', endTime: '23:00' }, now);
+    expect(multi).toContain('DTSTART;TZID=Europe/Berlin:20270710T180000');
+    expect(multi).toContain('DTEND;TZID=Europe/Berlin:20270712T230000');
+    expect(toIcs({ uid: 'w', title: 'Y', start: '2027-03-10', end: '2027-03-10', recur: 'weekly' }, now)).toContain('RRULE:FREQ=WEEKLY');
+    expect(toIcs({ uid: 'mo', title: 'Y', start: '2027-03-10', end: '2027-03-10', recur: 'monthly' }, now)).toContain('RRULE:FREQ=MONTHLY');
+  });
+  it('Escaping von ; , \\ und Zeilenumbrüchen im Titel', () => {
+    const ics = toIcs({ uid: 'e', title: 'Elternabend; Raum 3, OG\nachmittags', start: '2027-03-10', end: '2027-03-10' }, now);
+    expect(ics).toContain('SUMMARY:Elternabend\\; Raum 3\\, OG\\nachmittags');
+  });
+  it('Zeilenfaltung auf max. 75 Oktette (nie mitten im UTF-8-Zeichen) – Roundtrip über parseIcs', () => {
+    const note = 'Sehr lange Notiz mit Umlauten äöüß und vielen Wörtern, damit die Zeile gefaltet werden muss – ' + 'x'.repeat(120);
+    const ics = toIcs({ uid: 'f', title: 'Faltung', start: '2027-03-10', end: '2027-03-10', note }, now);
+    for (const line of ics.split('\r\n')) expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
+    expect(ics).toContain('\r\n '); // Fortsetzungszeile
+    const evs = parseIcs(ics);
+    expect(evs).toHaveLength(1);
+    expect(evs[0]).toMatchObject({ title: 'Faltung', start: '2027-03-10', end: '2027-03-10', note });
+  });
+});
+
+describe('Einladung (invitePayload / validInvite / inviteMail)', () => {
+  const ev = item({ kind: 'event', start: '2027-08-14', title: 'Kinderarzt U8', time: '15:00', endTime: '16:00', place: 'Praxis', contact: '0371 1', link: 'https://x.de', note: 'Impfpass', persons: ['ida'] });
+  it('invitePayload: löst Personen zu Namen auf, trimmt die Adresse', () => {
+    const p = invitePayload(ev, '  oma@example.de ', 'sebastian');
+    expect(p.to).toBe('oma@example.de');
+    expect(p.sender).toBe('Sebastian');
+    expect(p.item.persons).toEqual(['Ida']);
+    expect(p.item.title).toBe('Kinderarzt U8');
+    expect(p.item.time).toBe('15:00');
+  });
+  it('validInvite: gültiger Payload ok, ungültige Fälle abgelehnt', () => {
+    const p = invitePayload(ev, 'oma@example.de', 'betty');
+    const ok = validInvite(p);
+    expect(ok.ok).toBe(true);
+    expect(validInvite(null).ok).toBe(false);
+    expect(validInvite({ to: 'kaputt', item: p.item }).ok).toBe(false);
+    expect(validInvite({ to: 'a@b.de', item: { ...p.item, start: '2027-08-15', end: '2027-08-14' } }).ok).toBe(false); // Ende vor Start
+    expect(validInvite({ to: 'a@b.de', item: { ...p.item, time: '25:00' } }).ok).toBe(false);
+    expect(validInvite({ to: 'a@b.de', item: { ...p.item, start: 'kaputt' } }).ok).toBe(false);
+    expect(validInvite({ to: 'a@b.de', item: { ...p.item, id: '' } }).ok).toBe(false);
+    expect(validInvite({ to: 'a@b.de', item: { ...p.item, recur: 'daily' as never } }).ok).toBe(false);
+    expect(validInvite({ to: 'a@b.de', item: { ...p.item, persons: ['x', 5 as never] } }).ok).toBe(false);
+    expect(validInvite({ to: 'a@b.de', item: { ...p.item, title: 'y'.repeat(301) } }).ok).toBe(false);
+    expect(validInvite({ to: 'a@b.de', item: { ...p.item, note: 7 as never } }).ok).toBe(false);
+    expect(validInvite({ to: 'a@b.de', sender: 3 as never, item: p.item }).ok).toBe(false);
+    expect(validInvite({ to: `${'a'.repeat(300)}@x.de`, item: p.item }).ok).toBe(false);
+  });
+  it('EMAIL_RE', () => {
+    expect(EMAIL_RE.test('oma@example.de')).toBe(true);
+    expect(EMAIL_RE.test('a.b+tag@sub.domain.co')).toBe(true);
+    expect(EMAIL_RE.test('kaputt')).toBe(false);
+    expect(EMAIL_RE.test('a@b')).toBe(false);
+    expect(EMAIL_RE.test('a b@c.de')).toBe(false);
+  });
+  it('whenText: eintägig/ganztägig/mehrtägig mit und ohne Uhrzeit (14.08.2027 = Samstag)', () => {
+    expect(dow('2027-08-14')).toBe(5);
+    expect(whenText({ id: 'x', start: '2027-08-14', end: '2027-08-14', time: '15:00', endTime: '16:00', persons: [] })).toBe('Samstag, 14.08.2027, 15:00–16:00 Uhr');
+    expect(whenText({ id: 'x', start: '2027-08-14', end: '2027-08-14', time: '15:00', persons: [] })).toBe('Samstag, 14.08.2027, 15:00 Uhr');
+    expect(whenText({ id: 'x', start: '2027-08-14', end: '2027-08-14', persons: [] })).toBe('Samstag, 14.08.2027 (ganztägig)');
+    expect(whenText({ id: 'x', start: '2027-08-14', end: '2027-08-16', persons: [] })).toBe('Samstag, 14.08.2027 – Montag, 16.08.2027');
+    expect(whenText({ id: 'x', start: '2027-08-14', end: '2027-08-16', time: '18:00', endTime: '23:00', persons: [] })).toBe('Samstag, 14.08.2027, 18:00 Uhr – Montag, 16.08.2027, 23:00 Uhr');
+    expect(whenText({ id: 'x', start: '2027-08-14', end: '2027-08-16', time: '18:00', persons: [] })).toBe('Samstag, 14.08.2027 – Montag, 16.08.2027, ab 18:00 Uhr');
+  });
+  it('inviteMail: Betreff + Text mit allen Details und Grußzeile', () => {
+    const m = inviteMail(invitePayload(ev, 'oma@example.de', 'sebastian'));
+    expect(m.subject).toContain('Einladung: Kinderarzt U8');
+    expect(m.subject).toContain('Samstag, 14.08.2027, 15:00–16:00 Uhr');
+    expect(m.text).toContain('du bist eingeladen zu „Kinderarzt U8“');
+    expect(m.text).toContain('Betroffen: Ida');
+    expect(m.text).toContain('Ort: Praxis');
+    expect(m.text).toContain('Kontakt: 0371 1');
+    expect(m.text).toContain('Link: https://x.de');
+    expect(m.text).toContain('Notiz: Impfpass');
+    expect(m.text).toContain('termin.ics');
+    expect(m.text).toContain('Liebe Grüße, Sebastian (Familienplaner)');
+    const noSender = inviteMail({ to: 'x@y.de', item: { id: 'i', start: '2027-08-14', end: '2027-08-14', persons: [] } });
+    expect(noSender.subject).toContain('Einladung: Termin');
+    expect(noSender.text).toContain('Liebe Grüße, Familienplaner');
+    expect(noSender.text).not.toContain('Ort:');
   });
 });
