@@ -149,10 +149,12 @@ describe('E2E: App + Mahlzeiten-Flow', () => {
     click(chip()!);
     await tick(60);
     const pop = document.querySelector('.sheet')!;
-    expect(pop.textContent, 'Pop-up „Neu von …“ fehlt').toContain('Neu von Sebastian'); // me = betty -> Partner ist Sebastian
+    expect(pop.textContent, 'Pop-up „Neu“ fehlt').toContain('Neu');
+    // eigene Einträge (by = me = betty) erscheinen jetzt auch im Neu-Pop-up – nicht nur die des Partners
+    expect(pop.textContent).toContain('E2E-Partner');
     const popRow = [...pop.querySelectorAll('.line')][0] as HTMLElement;
     const growText = (popRow.querySelector('.grow')?.textContent ?? '').trim();
-    const title = growText.split(/[,(]/)[0].trim(); // describeChange-Text beginnt mit dem Titel
+    const title = growText.replace(/^\w+: /, '').split(/[,(]/)[0].trim(); // Autor-Präfix weg, describeChange-Text beginnt mit dem Titel
     expect(title.length).toBeGreaterThan(2);
     click(popRow);
     await tick(60);
