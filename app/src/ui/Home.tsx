@@ -1,7 +1,7 @@
 import { addDays, diff, dow, fmt, fmtShort, range, today, WD, WD_LONG } from '../core/dates';
 import { dayTag, evText, isMultiDay, needsOwner, timeOn, type DayInfo } from '../core/calendar';
 import { nextGap } from '../core/gaps';
-import { PARENTS, PERSONS, type Item } from '../core/types';
+import { PARENTS, PERSONS, type Item, type PersonId } from '../core/types';
 import { isDueSoon } from '../core/recur';
 import { mealOn } from '../core/meals';
 import { Fragment } from 'preact';
@@ -121,12 +121,14 @@ export function Home({ go, goView, openDay, edit }: { go: (t: Tab) => void; goVi
   const overdue = items.filter((i) => i.kind === 'task' && !i.deleted && !i.done && i.start < t).length;
   const unowned = [...range(t, addDays(t, 14))].reduce((n, date) => n + cal.day(date).events.filter((e) => needsOwner(e) && !e.owner).length, 0);
 
-  // Neu vom Partner (letzte 7 Tage)
+  // Neu: neueste Einträge der letzten 7 Tage – eigene UND vom Partner (mit Autor)
   const partner = settings.me === 'betty' ? 'sebastian' : 'betty';
   const recent = items
-    .filter((i) => !i.deleted && i.by === partner && verbOf(i) === 'new' && describeChange(i) && i.updated > Date.now() - 7 * 864e5)
+    .filter((i) => !i.deleted && (i.by === partner || i.by === settings.me) && verbOf(i) === 'new' && describeChange(i) && i.updated > Date.now() - 7 * 864e5)
     .sort((a, b) => b.updated - a.updated)
     .slice(0, 10);
+  const recentAuthors = [...new Set(recent.map((i) => i.by).filter(Boolean))] as PersonId[];
+  const recentTitle = recentAuthors.length === 1 ? (recentAuthors[0] === settings.me ? 'Neu von mir' : `Neu von ${PERSONS[recentAuthors[0]].name}`) : 'Neu';
 
   // Übernahme-Anfragen: an mich (beantworten) und Antworten auf meine (zur Kenntnis, 7 Tage)
   const asks = cal.items.filter((i) => i.ask && (i.kind === 'event' || i.kind === 'task'));
@@ -311,10 +313,10 @@ export function Home({ go, goView, openDay, edit }: { go: (t: Tab) => void; goVi
       )}
 
       {pop === 'partner' && (
-        <Sheet title={`Neu von ${PERSONS[partner].name}`} onClose={() => setPop(null)}>
+        <Sheet title={recentTitle} onClose={() => setPop(null)}>
           {recent.map((i) => (
             <div key={i.id} class="line link-row" onClick={() => { setPop(null); openDay(i.start); }}>
-              <span class="grow">{describeChange(i)!.text}</span>
+              <span class="grow">{recentAuthors.length > 1 && i.by ? <b>{PERSONS[i.by].name}: </b> : null}{describeChange(i)!.text}</span>
               <span class="muted small">{ago(i.updated)}</span>
             </div>
           ))}
