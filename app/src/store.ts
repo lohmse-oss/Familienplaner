@@ -105,6 +105,9 @@ export function getCalendar(): Calendar {
   return (calendar ??= buildCalendar(items, hd));
 }
 
+/** Server-Zugang + eigene Person für Aufrufe außerhalb von React (z. B. Termineinladung senden). */
+export const getAccess = () => ({ server: settings.server, code: settings.code, role: settings.role, me: settings.me });
+
 let batchDepth = 0;
 let batchPending = false;
 /** Mehrere Änderungen zusammenfassen: einmal speichern/neu zeichnen statt pro Eintrag. */
@@ -142,6 +145,14 @@ function flashReadOnly() {
 export function dismissNotice() {
   notice = null;
   clearTimeout(noticeTimer);
+  emit();
+}
+
+/** Allgemeinen Hinweis-Banner anzeigen (z. B. Ergebnis des Einladungsversands). */
+export function showNotice(title: string, lines: string[]) {
+  notice = { id: Date.now(), title, lines };
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(dismissNotice, 8000);
   emit();
 }
 

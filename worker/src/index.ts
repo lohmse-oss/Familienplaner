@@ -1,10 +1,26 @@
 import { annotateChanges } from '../../app/src/core/describe';
+import { toIcs } from '../../app/src/core/ics';
+import { inviteMail, validInvite, type InvitePayload } from '../../app/src/core/invite';
 import type { Item } from '../../app/src/core/types';
+
+/** Minimaler Ausschnitt des Cloudflare-Email-Sending-Bindings ([[send_email]] in wrangler.toml). */
+interface SendEmailBinding {
+  send(message: {
+    from: string | { email: string; name?: string };
+    to: string | { email: string; name?: string } | (string | { email: string; name?: string })[];
+    subject: string;
+    text?: string;
+    html?: string;
+    attachments?: { content: string; filename: string; type: string; disposition: 'attachment' | 'inline' }[];
+  }): Promise<{ messageId: string }>;
+}
 
 export interface Env {
   DB: D1Database;
   FAMILY_CODE: string; // Vollzugriff (Sebastian, Betty)
   READ_CODE?: string; // nur Lesezugriff (z. B. Ida)
+  SEND_EMAIL?: SendEmailBinding; // Termineinladungen per E-Mail (Cloudflare Email Sending)
+  INVITE_FROM?: string; // verifizierte Absender-Adresse, z. B. familienplaner@deine-domain.de (wrangler secret put INVITE_FROM)
 }
 
 const CORS = {
@@ -110,6 +126,67 @@ async function sync(req: Request, env: Env, role: Role): Promise<Response> {
   return json({ rev: Math.max(top, since), role, items });
 }
 
+/* ---------- Rate-Limit für Termineinladungen (best effort, pro Worker-Isolate) ---------- */
+const INVITE_WINDOW_MS = 3600_000;
+const INVITE_MAX = 30; // Einladungen pro IP und Stunde
+const inviteRl = new Map<string, { n: number; reset: number }>();
+function tooManyInvites(ip: string): boolean {
+  const now = Date.now();
+  if (inviteRl.size > 1000) inviteRl.clear();
+  const e = inviteRl.get(ip);
+  if (!e || e.reset < now) {
+    inviteRl.set(ip, { n: 1, reset: now + INVITE_WINDOW_MS });
+    return false;
+  }
+  e.n++;
+  return e.n > INVITE_MAX;
+}
+
+/** Termineinladung: E-Mail mit ICS-Anhang (METHOD:REQUEST) an eine externe Adresse. Nur mit Vollzugriff. */
+async function invite(req: Request, env: Env, role: Role): Promise<Response> {
+  if (role !== 'write') return json({ error: 'Nur Lesezugriff', role }, 403);
+  const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
+  if (tooManyInvites(ip)) return json({ error: 'zu viele Einladungen – kurz warten' }, 429);
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return json({ error: 'ungültiges JSON' }, 400);
+  }
+  const v = validInvite(body);
+  if (!v.ok) return json({ error: v.error }, 400);
+  if (!env.SEND_EMAIL || !env.INVITE_FROM) return json({ error: 'Einladungen nicht konfiguriert (SEND_EMAIL/INVITE_FROM fehlt)' }, 503);
+  const p: InvitePayload = v.value;
+  const mail = inviteMail(p);
+  const ics = toIcs({
+    uid: p.item.id,
+    title: p.item.title?.trim() || 'Termin',
+    start: p.item.start,
+    end: p.item.end,
+    time: p.item.time,
+    endTime: p.item.endTime,
+    place: p.item.place,
+    contact: p.item.contact,
+    link: p.item.link,
+    note: p.item.note,
+    persons: p.item.persons,
+    recur: p.item.recur,
+  });
+  try {
+    const res = await env.SEND_EMAIL.send({
+      from: { email: env.INVITE_FROM, name: 'Familienplaner' },
+      to: p.to,
+      subject: mail.subject,
+      text: mail.text,
+      attachments: [{ content: ics, filename: 'termin.ics', type: 'text/calendar; method=REQUEST; charset=UTF-8', disposition: 'attachment' }],
+    });
+    return json({ ok: true, messageId: res.messageId });
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    return json({ error: `E-Mail konnte nicht gesendet werden${code ? ` (${code})` : ''}` }, 502);
+  }
+}
+
 /* ---------- Feiertage & Schulferien Sachsen (OpenHolidays API) ---------- */
 const OH = 'https://openholidaysapi.org';
 const HOLIDAY_TTL_MS = 3 * 24 * 3600 * 1000;
@@ -167,6 +244,7 @@ export async function handle(req: Request, env: Env, f: typeof fetch = fetch): P
   }
 
   if (url.pathname === '/api/sync' && req.method === 'POST') return sync(req, env, role);
+  if (url.pathname === '/api/invite' && req.method === 'POST') return invite(req, env, role);
   if (url.pathname === '/api/holidays' && req.method === 'GET') return holidays(env, f);
   return json({ error: 'nicht gefunden' }, 404);
 }

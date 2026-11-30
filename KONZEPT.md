@@ -116,6 +116,9 @@ als Kreise mit Zahlen. *Leerer Ring* = nichts los · *gefüllter Kreis* = es ste
 *roter Kreis* = Betreuung ungeklärt (beim Aufgaben-Kreis: heute fällig oder überfällig) · *Kreis mit rotem Rand* = Betreuung nur per Homeoffice. **Hintergrund wählbar:** Transparent, Glas, Dunkel, Hell (Einstellungen → Darstellung & Widget).
 Tippen öffnet die App. Die App legt die Daten für die nächsten 14 Tage ab; das Widget wählt daraus den heutigen Tag und aktualisiert sich alle 30 Minuten auch ohne App-Start.
 
+## Homescreen-Widget „Heute (Standard)“ (textbasiert)
+Text-Kachel im Standard-Android-Stil: Titel + Stand, Zusammenfassungszeile heute (Anzahl Einträge + Betreuungs-Ampel, rot bei „unge klärt“/überfällig), darunter der **Inhalt der Startseite** – „Heute, Mo 12.07. – Sebastian: Homeoffice · Betty: Büro“ mit den Eintragszeilen der Heute/Morgen-Karten (Mahlzeit, Feiertag, Betreuungsbedarf, Termine mit Uhrzeit/Zuständigem bzw. „offen“, Aufgaben, Geburtstage) sowie „Morgen, …“. Ganz unten Einkauf- und Aufgaben-Zähler mit Icon. **Zeilenanzahl richtet sich nach der Widget-Höhe** (max. 12 Zeilen; mind. 3). Daten: `home` in `buildWidgetData` (`core/widget.ts`), dieselben SharedPreferences wie das Nothing-Widget.
+
 ## Android Auto
 * **Sichtbar im Launcher (Sideload):** `FamilyMediaBrowserService` (framework-`MediaBrowserService`, keine Zusatzbibliothek) + `<uses name="media"/>` in `automotive_app_desc.xml`. Als Medien-App listet Android Auto die per APK installierte App unter „Launcher anpassen“, sobald in den AA-Entwickleroptionen „Unbekannte Quellen“ aktiv ist.
 * **Grafisch, ohne Vorlesen:** Startseite als **Kachel-Raster** wie das Widget – Heute/Morgen/Übermorgen (Kreis mit Anzahl, rot = Betreuung ungeklärt, Ring = nur Homeoffice), Weitere Tage, Einkauf und Aufgaben (Zahl-Plakette, rot bei überfällig/heute fällig). Ein Tag: „Tagesübersicht“ + Einträge mit **farbigen Symbolen** (Emoji je Art auf der Farbe der Person), gruppiert in „Ganztägig“/„Mit Uhrzeit“. Einkauf und Aufgaben zeigen die einzelnen Artikel/Aufgaben. Antippen eines Eintrags oder der Tagesübersicht zeigt eine **große Grafik-Karte** in „Läuft gerade“ (nichts wird abgespielt). Bilder zeichnet `CarArt` zur Laufzeit, `CarArtProvider` liefert sie als content://-PNG (Leserecht für den Auto-Host per grantUriPermission).
@@ -134,6 +137,7 @@ Tippen öffnet die App. Die App legt die Daten für die nächsten 14 Tage ab; da
 ## Ergänzende Infos zu Terminen
 Termine und Events haben neben Titel, Datum und Uhrzeit: **Uhrzeit bis, Ort** (öffnet Karten), **Kontakt/Telefon** (tippen wählt), **Link** und **Notiz**; Aufgaben haben eine Notiz.
 Die Infos stehen unter dem Eintrag im Wochenplan und im Tagesblatt, in den Hinweisen an den Partner und im Widget (Ort).
+Beim Anlegen/Bearbeiten eines **Termins** kann optional eine **E-Mail-Adresse** eingetragen werden („Einladung an E-Mail senden“): Beim Speichern sendet der Server (`POST /api/invite`, nur Vollzugriff, rate-limitiert 30/h pro IP) eine Mail mit `.ics`-Anhang (`METHOD:REQUEST` – der Empfänger kann im Kalender zusagen/ablehnen) über Cloudflare Email Sending; Absender ist das Secret `INVITE_FROM` (verifizierte Custom Address). Die Adresse wird **nicht** mit dem Eintrag gespeichert/synchronisiert. Ergebnis (gesendet / Fehler) erscheint als Hinweis-Banner. Ohne konfiguriertes Email Sending antwortet der Server 503.
 
 ## Urlaub korrekt zählen
 Gezählt werden nur Arbeitstage: **ohne Wochenenden und Feiertage**; **24.12. und 31.12. zählen als halber Tag** (sofern Arbeitstag).
@@ -145,7 +149,7 @@ Betreuungslücken 14 und 3 Tage vorher · Aufgaben · Geburtstage. Phase 2: Sofo
 
 ## Technik
 * **App:** Preact + TypeScript, als Android-APK über Capacitor. Local-first: alles funktioniert offline.
-* **Backend:** Cloudflare Worker + D1 (SQLite). Sync per Last-Write-Wins, Zugang über gemeinsamen Familiencode.
+* **Backend:** Cloudflare Worker + D1 (SQLite). Sync per Last-Write-Wins, Zugang über gemeinsamen Familiencode; Termineinladungen per E-Mail über Cloudflare Email Sending (`send_email`-Binding + Secret `INVITE_FROM`).
 * **Farben:** Sebastian Marine/Petrol · Betty Beere · Ida Flieder · Irma Koralle.
 
 ## Etappen

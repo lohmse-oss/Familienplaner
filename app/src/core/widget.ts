@@ -1,8 +1,9 @@
 import type { Calendar, Coverage, DayInfo } from './calendar';
-import { addDays, ageOn } from './dates';
+import { addDays, ageOn, dow, fmtShort, WD } from './dates';
 import { MODE_LABEL, PARENTS, PERSONS, type Item, type Kind, type PersonId } from './types';
 import { isDormant } from './recur';
-import { dayTag, timeOn } from './calendar';
+import { dayTag, needsOwner, timeOn } from './calendar';
+import { mealOn } from './meals';
 
 export type WidgetStyle = 'dark' | 'light' | 'glass' | 'transparent';
 
@@ -34,6 +35,18 @@ export interface WidgetData {
   taskN: number; // aktive (offene) Aufgaben
   taskToday: number; // davon heute fällig
   taskOverdue: number; // davon überfällig (vor heute)
+  home: WidgetHomeDay[]; // heute + morgen: Inhalt der Startseite (Wer-Zeile + Einträge) – Standard-Widget (Text)
+}
+export interface WidgetHomeLine {
+  text: string; // fertige Zeile, z. B. "15:00 Kinderarzt · Irma (Betty)"
+  alert?: boolean; // rot hervorheben (z. B. Betreuung ungeklärt, Termin ohne Zuständigen, überfällig)
+}
+export interface WidgetHomeDay {
+  date: string;
+  head: string; // "Heute, Mo 12.07." bzw. "Morgen, Di 13.07."
+  who: string; // Wer-Zeile der Startseite: "Sebastian: Homeoffice · Betty: Büro"
+  cov: Coverage;
+  lines: WidgetHomeLine[]; // wie die Heute/Morgen-Karten: Mahlzeit, Feiertag, Betreuung, Termine, Aufgaben, Geburtstage
 }
 export interface WidgetScales {
   nothing: number;
@@ -82,6 +95,37 @@ function dayEntries(d: DayInfo): WidgetEntry[] {
   return out;
 }
 
+const WSTATUS: Record<string, string> = { free: 'frei', ...MODE_LABEL };
+const HOME_LINE_CAP = 8; // Schutz fürs Widget-Payload
+
+/** Inhalt einer Startseite-Karte (Heute/Morgen): Wer-Zeile + Eintragszeilen – Basis fürs textbasierte Standard-Widget. */
+function homeDay(cal: Calendar, date: string, todayStr: string): WidgetHomeDay {
+  const d = cal.day(date);
+  const isToday = date === todayStr;
+  const head = `${isToday ? 'Heute' : 'Morgen'}, ${WD[dow(date)]} ${fmtShort(date)}`;
+  const who = PARENTS.map((p) => {
+    const s = d.parents[p];
+    return `${PERSONS[p].name}: ${WSTATUS[s.status] ?? s.status}${s.away ? ' (verreist)' : ''}`;
+  }).join(' · ');
+  const lines: WidgetHomeLine[] = [];
+  const meal = mealOn(cal.items, date);
+  if (meal) lines.push({ text: `Mahlzeit: ${meal.title ?? ''}` });
+  if (d.holiday) lines.push({ text: d.holiday });
+  for (const n of d.needs) lines.push({ text: `${PERSONS[n.child].name}: ${n.reason}`, alert: d.coverage === 'gap' });
+  const evs = [...d.events].sort((a, b) => (timeOn(a, date) ?? '').localeCompare(timeOn(b, date) ?? ''));
+  for (const e of evs) {
+    const t = timeOn(e, date);
+    const tag = dayTag(e, date);
+    const persons = e.persons.length ? ` · ${names(e.persons)}` : '';
+    const owner = e.owner ? ` (${PERSONS[e.owner].name})` : needsOwner(e) ? ' (offen)' : '';
+    lines.push({ text: `${t ?? '·'} ${e.title ?? 'Termin'}${tag ? ` · ${tag}` : ''}${persons}${owner}`, alert: !e.owner && needsOwner(e) });
+  }
+  for (const t of d.tasks.filter((x) => !x.done)) lines.push({ text: `Aufgabe: ${t.title ?? ''}${t.owner ? ` (${PERSONS[t.owner].name})` : ''}` }); // überfällig zeigt die Zusammenfassungszeile
+  for (const b of d.birthdays) lines.push({ text: `Geburtstag: ${b.title ?? ''}` });
+  if (!lines.length) lines.push({ text: `${isToday ? 'Heute' : 'Morgen'} nichts Besonderes.` });
+  return { date, head, who, cov: d.coverage, lines: lines.slice(0, HOME_LINE_CAP) };
+}
+
 /** Daten für das Homescreen-Widget (und Android Auto). Reine Funktion, damit sie testbar bleibt. */
 export function buildWidgetData(cal: Calendar, today: string, now: Date, style: WidgetStyle = 'dark', scales: WidgetScales = DEFAULT_WIDGET_SCALES): WidgetData {
   const days: WidgetDay[] = [];
@@ -108,5 +152,6 @@ export function buildWidgetData(cal: Calendar, today: string, now: Date, style: 
     .map((t) => ({ title: t.title ?? 'Aufgabe', due: t.start, late: t.start < today, color: t.owner ? PERSONS[t.owner].color : '' }));
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
-  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, shop, taskList, taskN: tasks.length, taskToday, taskOverdue };
+  const home = [homeDay(cal, today, today), homeDay(cal, addDays(today, 1), today)];
+  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, shop, taskList, taskN: tasks.length, taskToday, taskOverdue, home };
 }

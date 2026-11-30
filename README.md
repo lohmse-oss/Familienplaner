@@ -21,6 +21,15 @@ npx wrangler secret put FAMILY_CODE            # gemeinsames Passwort für Sebas
 npx wrangler deploy                            # gibt die Adresse https://familienplaner-sync.<konto>.workers.dev aus
 ```
 
+**Optional – Termineinladungen per E-Mail** (beim Anlegen/Bearbeiten eines Termins kann eine E-Mail-Adresse eingetragen werden; der Server sendet dann eine Einladung mit `.ics`-Kalenderdatei, `METHOD:REQUEST`):
+```bash
+# 1) Cloudflare-Dashboard: Email Routing für die Absender-Domain aktivieren und eine Custom Address
+#    anlegen + verifizieren (z. B. familienplaner@deine-domain.de) – das send_email-Binding
+#    ([[send_email]] in worker/wrangler.toml) ist bereits konfiguriert
+# 2) Absender als Secret:  npx wrangler secret put INVITE_FROM   # dieselbe verifizierte Adresse
+npx wrangler deploy
+```
+
 ## 2. APK bauen und installieren
 Der Build läuft in GitHub Actions (`.github/workflows/android.yml`) – lokal ist kein Android Studio nötig.
 * Jeder Push baut die APK → *Actions* → Lauf öffnen → Artefakt **familienplaner-apk**.
@@ -30,8 +39,9 @@ Der Build läuft in GitHub Actions (`.github/workflows/android.yml`) – lokal i
 
 Beim ersten Start: *Mehr* → „Dieses Handy gehört“ wählen → Familiencode eintragen (die Server-Adresse ist in `app/src/store.ts` als `DEFAULT_SERVER` voreingestellt) → *Speichern & verbinden*.
 Danach Urlaubstage je Person im Kalender-Reiter *Urlaubsplanung* eintragen.
+Beim Anlegen eines **Termins** kann optional eine **E-Mail-Adresse** eingetragen werden – der Server schickt dann eine Termineinladung (Mail mit `.ics`-Anhang; der Empfänger kann im Kalender zusagen/ablehnen). Ohne eingerichtetes Email Sending erscheint der Versand-Hinweis mit Fehlermeldung.
 
-**Widget:** Homescreen lange drücken → Widgets → „Familienplaner Heute“ (Nothing-Stil, nur Grafik; Hintergrund transparent/Glas/dunkel/hell unter *Mehr → Einstellungen → Darstellung & Widget*).
+**Widget:** Homescreen lange drücken → Widgets → „Familienplaner Heute“ (Nothing-Stil, nur Grafik: drei rollierende Tage + Einkauf als Kreise; Hintergrund transparent/Glas/dunkel/hell unter *Mehr → Einstellungen → Darstellung & Widget*) oder „Familienplaner Heute (Standard)“ (Text-Kachel mit dem Inhalt der Startseite: heute/morgen inkl. Wer-Zeile und Einträgen, dazu Betreuung, Einkauf und Aufgaben).
 
 **Android Auto:** Die App meldet sich bei Android Auto als **Medien-App** („Familienplaner“). Nur so listet Android Auto eine per Sideload installierte APK im Launcher – Template-Apps (CarAppService) erscheinen im echten Auto ausschließlich bei Verteilung über Google Play, und `CAR_LAUNCHER` gilt bei Android Auto nur für Spiele. Einrichtung (einmalig, am Handy):
 1. **Android-Auto-App** → Einstellungen → ganz unten *Version* 10× antippen → Entwicklermodus bestätigen → ⋮-Menü → **Entwickleroptionen** → **„Unbekannte Quellen“** aktivieren.

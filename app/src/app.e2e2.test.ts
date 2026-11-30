@@ -301,4 +301,73 @@ describe('E2E: Robustheit, a11y, Offline, Resume, Lesezugriff', () => {
     await tick();
     expect(ls().find((i) => i.title === 'Milch')?.parent).toBe(drogerie.id);
   });
+
+  it('Termineinladung: E-Mail-Feld im Termin-Sheet → POST /api/invite beim Speichern (und ohne Adresse kein Versand)', async () => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+    vi.resetModules(); // frischer Store
+    const { updateSettings } = await import('./store');
+    updateSettings({ me: 'sebastian', server: 'https://x.test', code: 'geheim', role: 'write' });
+    const calls: { url: string; body: string }[] = [];
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+      calls.push({ url: String(url), body: String(init?.body ?? '') });
+      return new Response(JSON.stringify({ ok: true, messageId: 'm1' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    try {
+      const { EditSheet } = await import('./ui/EditSheet');
+      const root = document.createElement('div');
+      document.body.appendChild(root);
+      render(h(EditSheet, { initial: { kind: 'event' }, onClose: () => {} }), root);
+      await tick(60);
+      const sheet = root.querySelector('.sheet')!;
+      setInput(sheet.querySelector('input[type="text"]') as HTMLInputElement, 'Kinderarzt U8');
+      const email = sheet.querySelector('input[type="email"]') as HTMLInputElement;
+      expect(email, 'E-Mail-Feld für die Einladung fehlt').toBeTruthy();
+      setInput(email, 'oma@example.de');
+      await tick(30);
+      expect(sheet.textContent).toContain('an oma@example.de gesendet');
+      // ungültige Adresse → roter Hinweis, kein Versand
+      setInput(email, 'kaputt');
+      await tick(30);
+      expect(sheet.querySelector('.hint.neg')?.textContent).toContain('Keine gültige E-Mail-Adresse');
+      setInput(email, 'oma@example.de');
+      const day15 = [...sheet.querySelectorAll('.rpick-grid button')].find((b) => b.textContent?.trim().startsWith('15'))!;
+      click(day15);
+      await tick(30);
+      const saveBtn = [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Speichern') as HTMLButtonElement;
+      expect(saveBtn.disabled).toBe(false);
+      click(saveBtn);
+      await tick(80);
+      const inv = calls.find((c) => c.url.endsWith('/api/invite'));
+      expect(inv, 'kein Aufruf von /api/invite').toBeTruthy();
+      expect(inv!.url).toBe('https://x.test/api/invite');
+      const payload = JSON.parse(inv!.body);
+      expect(payload.to).toBe('oma@example.de');
+      expect(payload.sender).toBe('Sebastian');
+      expect(payload.item.title).toBe('Kinderarzt U8');
+      expect(payload.item.start).toMatch(/^\d{4}-\d{2}-15$/);
+      // Eintrag wurde trotzdem gespeichert
+      const items = JSON.parse(localStorage.getItem('fp.items') ?? '[]') as { title?: string }[];
+      expect(items.some((i) => i.title === 'Kinderarzt U8')).toBe(true);
+
+      // ohne E-Mail-Adresse wird keine Einladung gesendet
+      render(null, root); // erstes Sheet unmounten -> Entwurf (fp.ui.edit*) wird geleert
+      await tick(30);
+      calls.length = 0;
+      const root2 = document.createElement('div');
+      document.body.appendChild(root2);
+      render(h(EditSheet, { initial: { kind: 'event' }, onClose: () => {} }), root2);
+      await tick(60);
+      const sheet2 = root2.querySelector('.sheet')!;
+      setInput(sheet2.querySelector('input[type="text"]') as HTMLInputElement, 'Elternabend');
+      const day16 = [...sheet2.querySelectorAll('.rpick-grid button')].find((b) => b.textContent?.trim().startsWith('16'))!;
+      click(day16);
+      await tick(30);
+      click([...sheet2.querySelectorAll('button')].find((b) => b.textContent === 'Speichern') as HTMLButtonElement);
+      await tick(80);
+      expect(calls.filter((c) => c.url.endsWith('/api/invite'))).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
