@@ -144,21 +144,20 @@ describe('E2E: App + Mahlzeiten-Flow', () => {
     await tick(60);
     const chip = () => [...document.querySelectorAll('.chip-tile')].find((c) => c.textContent?.includes('Neu'));
     expect(chip(), 'Chip „Neu“ fehlt').toBeTruthy();
-    // unter dem Glocken-Chip: neueste Einträge direkt sichtbar, Klick auf eine Zeile öffnet den Tag
-    const newCard = document.querySelector('.new-card');
-    expect(newCard, 'Neu-Karte unter dem Chip fehlt').toBeTruthy();
-    expect(newCard!.textContent).toContain('Neu von Sebastian'); // me = betty -> Partner ist Sebastian
-    expect(newCard!.textContent).toMatch(/E2E-/); // Partner-Einträge sichtbar
-    expect(newCard!.textContent).toMatch(/\d+ weitere/); // mehr als 3 Einträge -> Hinweis auf weitere
-    const rows = [...newCard!.querySelectorAll('.line')] as HTMLElement[];
-    expect(rows).toHaveLength(3); // nur die neuesten 3 direkt sichtbar
-    const growText = (rows[0].querySelector('.grow')?.textContent ?? '').trim();
+    expect(document.querySelector('.new-card'), 'separate Neu-Karte darf es nicht geben').toBeNull();
+    // Klick auf den Chip „Neu“ öffnet das Pop-up mit den „Neu von“-Einträgen; Klick auf einen Eintrag öffnet den Tag
+    click(chip()!);
+    await tick(60);
+    const pop = document.querySelector('.sheet')!;
+    expect(pop.textContent, 'Pop-up „Neu von …“ fehlt').toContain('Neu von Sebastian'); // me = betty -> Partner ist Sebastian
+    const popRow = [...pop.querySelectorAll('.line')][0] as HTMLElement;
+    const growText = (popRow.querySelector('.grow')?.textContent ?? '').trim();
     const title = growText.split(/[,(]/)[0].trim(); // describeChange-Text beginnt mit dem Titel
     expect(title.length).toBeGreaterThan(2);
-    click(rows[0]);
+    click(popRow);
     await tick(60);
     const ds = document.querySelector('.sheet')!;
-    expect(ds.textContent, 'Tagesblatt nach Klick auf Neu-Zeile nicht geöffnet').toContain(title);
+    expect(ds.textContent, 'Tagesblatt nach Klick auf Neu-Eintrag nicht geöffnet').toContain(title);
     click(ds.querySelector('.backdrop') ?? document.querySelector('.backdrop')!);
     await tick(60);
     const el = chip()!;
@@ -166,7 +165,6 @@ describe('E2E: App + Mahlzeiten-Flow', () => {
     el.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 120 })); // Swipe nach links
     await tick();
     expect(chip(), 'Chip wurde nicht weggewischt').toBeUndefined();
-    expect(document.querySelector('.new-card'), 'Neu-Karte verschwindet mit dem Chip nicht').toBeNull();
     expect(JSON.parse(localStorage.getItem('fp.chipOff') ?? '{}').partner).toBeGreaterThan(0); // Zahl gemerkt
   });
 
