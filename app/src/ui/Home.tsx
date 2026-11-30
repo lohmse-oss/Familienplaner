@@ -174,23 +174,6 @@ export function Home({ go, goView, openDay, edit }: { go: (t: Tab) => void; goVi
         </div>
       )}
 
-      {/* Neu vom Partner: neueste Einträge direkt unter dem Glocken-Chip – Klick auf eine Zeile öffnet den Tag */}
-      {showChip('partner', recent.length) && recent.length > 0 && (
-        <section class="card new-card">
-          <header class="card-head" onClick={() => setPop('partner')} title="Klick = alle anzeigen (Pop-up)">
-            <Ic n="bell" size={15} /> <strong>Neu von {PERSONS[partner].name}</strong>
-            {recent.length > 3 && <span class="muted small">{recent.length - 3} weitere</span>}
-          </header>
-          {recent.slice(0, 3).map((i) => (
-            <div key={i.id} class="line link-row" onClick={() => openDay(i.start)} title="Tag öffnen">
-              <span class="grow">{describeChange(i)!.text}</span>
-              <span class="muted small">{ago(i.updated)}</span>
-              <Ic n="right" size={14} />
-            </div>
-          ))}
-        </section>
-      )}
-
       <section class="card today-card" onClick={() => openDay(t)}>
         <header class="card-head"><strong>Heute</strong><Pill coverage={d.coverage} /></header>
         <WhoRow d={d} />
