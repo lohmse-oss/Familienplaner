@@ -10,6 +10,12 @@ export interface Notice {
   body: string;
 }
 
+/** Benachrichtigungs-Kategorien, einzeln in den Einstellungen abschaltbar. */
+export const NOTICE_CATS = ['day', 'week', 'events', 'tasks', 'birthdays', 'deadlines', 'care', 'vacation'] as const;
+export type NoticeCat = (typeof NOTICE_CATS)[number];
+export type NoticeCats = Record<NoticeCat, boolean>;
+export const ALL_NOTICE_CATS: NoticeCats = { day: true, week: true, events: true, tasks: true, birthdays: true, deadlines: true, care: true, vacation: true };
+
 const HORIZON_DAYS = 60;
 
 function local(date: string, hhmm: string): Date {
@@ -38,7 +44,7 @@ export function describeDay(d: DayInfo): string[] {
   return out;
 }
 
-export function buildNotices(cal: Calendar, now: Date, today: string): Notice[] {
+export function buildNotices(cal: Calendar, now: Date, today: string, cats: NoticeCats = ALL_NOTICE_CATS): Notice[] {
   const out: Notice[] = [];
   const push = (at: Date, title: string, body: string) => {
     if (at.getTime() > now.getTime() && body) out.push({ at, title, body });
@@ -48,11 +54,11 @@ export function buildNotices(cal: Calendar, now: Date, today: string): Notice[] 
   // Tagesvorschau (nächste 14 Tage) und Termin-/Aufgaben-/Geburtstagserinnerungen
   for (const date of range(today, end)) {
     const d = cal.day(date);
-    if (date <= addDays(today, 14)) {
+    if (cats.day && date <= addDays(today, 14)) {
       const lines = describeDay(d).filter((l) => l !== d.holiday);
       push(local(date, '07:00'), 'Heute', lines.join('\n'));
     }
-    for (const e of d.events) {
+    if (cats.events) for (const e of d.events) {
       if (isMultiDay(e) && date !== e.start) continue; // mehrtägig: nur vor dem ersten Tag erinnern
       const who = e.persons.map(name).join('/');
       const warn = needsOwner(e) && !e.owner ? ' – ⚠ noch niemand zuständig' : e.owner ? ` – ${name(e.owner)} kümmert sich` : '';
@@ -60,22 +66,22 @@ export function buildNotices(cal: Calendar, now: Date, today: string): Notice[] 
       if (e.time) push(new Date(local(date, e.time).getTime() - 3600_000), 'In 1 Stunde', `${e.time} ${label}`);
       push(local(addDays(date, -1), '18:00'), 'Morgen', `${e.time ? e.time + ' ' : ''}${label}`);
     }
-    for (const t of d.tasks) if (!t.done) push(local(date, '08:00'), t.lead ? 'Frist läuft heute ab' : 'Aufgabe fällig', `${t.title}${t.owner ? ` (${name(t.owner)})` : ''}`);
-    for (const b of d.birthdays) {
+    if (cats.tasks) for (const t of d.tasks) if (!t.done) push(local(date, '08:00'), t.lead ? 'Frist läuft heute ab' : 'Aufgabe fällig', `${t.title}${t.owner ? ` (${name(t.owner)})` : ''}`);
+    if (cats.birthdays) for (const b of d.birthdays) {
       push(local(addDays(date, -1), '18:00'), 'Morgen Geburtstag', `🎂 ${b.title}`);
       push(local(date, '08:00'), 'Geburtstag', `🎂 ${b.title}`);
     }
   }
 
   // Fristen: am ersten Tag des Vorlaufs erinnern („Personalausweis läuft am … ab – jetzt kümmern“)
-  for (const t of cal.items) {
+  for (const t of cats.deadlines ? cal.items : []) {
     if (t.kind !== 'task' || t.done || !t.lead) continue;
     const from = remindFrom(t.start, t.lead);
     if (from >= today && from <= end) push(local(from, '08:00'), 'Frist beachten', `${t.title}: läuft am ${fmtDate(t.start)} ab – jetzt kümmern${t.owner ? ` (${name(t.owner)})` : ''}`);
   }
 
   // Wochenvorschau: Sonntag 18:00 für die Folgewoche
-  for (const date of range(today, end)) {
+  for (const date of cats.week ? range(today, end) : []) {
     if (dow(date) !== 6) continue;
     const lines: string[] = [];
     for (let i = 1; i <= 7; i++) {
@@ -88,6 +94,7 @@ export function buildNotices(cal: Calendar, now: Date, today: string): Notice[] 
 
   // Forecast-Warnungen: zusammenhängende Tage mit ungeklärter Betreuung
   let run: { start: string; end: string; kids: Set<string>; why: Set<string> } | null = null;
+  const gapDays = cats.care ? range(today, end) : [];
   const flush = () => {
     if (!run) return;
     const body = `${fmtRange(run.start, run.end)}: ${[...run.kids].join(' & ')} (${[...run.why].join(', ')}) – Betreuung ungeklärt`;
@@ -95,7 +102,7 @@ export function buildNotices(cal: Calendar, now: Date, today: string): Notice[] 
     push(local(addDays(run.start, -3), '09:00'), 'Betreuung noch offen!', body);
     run = null;
   };
-  for (const date of range(today, end)) {
+  for (const date of gapDays) {
     const d = cal.day(date);
     if (d.coverage === 'gap') {
       if (!run) run = { start: date, end: date, kids: new Set(), why: new Set() };
@@ -110,7 +117,7 @@ export function buildNotices(cal: Calendar, now: Date, today: string): Notice[] 
 
   // Urlaubskonto überzogen? (Anspruch < genommen + geplant) – aktuelles und Folgejahr
   const ty = Number(today.slice(0, 4));
-  for (const p of PARENTS) {
+  for (const p of cats.vacation ? PARENTS : []) {
     for (const y of [ty, ty + 1]) {
       const b = budget(cal, p, y, today);
       if (b.free !== undefined && b.free < 0) {

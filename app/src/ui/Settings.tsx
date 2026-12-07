@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { BUILD } from '../build';
 import { fmt, today } from '../core/dates';
 import { parseIcs } from '../core/ics';
-import { buildNotices } from '../core/notify';
+import { NOTICE_CATS, buildNotices, type NoticeCat } from '../core/notify';
 import { PERSONS, type PersonId } from '../core/types';
 import { batch, newId, saveItem, sync, updateSettings, useStore } from '../store';
 import { Chips } from './common';
@@ -25,6 +25,17 @@ function Group({ id, icon, title, summary, open, children }: { id?: string; icon
 
 const WHO: PersonId[] = ['sebastian', 'betty', 'ida'];
 
+const NOTICE_CAT_LABEL: Record<NoticeCat, string> = {
+  day: 'Tagesvorschau (t\u00e4glich 07:00)',
+  week: 'Wochenvorschau (Sonntag 18:00)',
+  events: 'Termine (1 Stunde und 1 Tag vorher)',
+  tasks: 'Aufgaben',
+  birthdays: 'Geburtstage',
+  deadlines: 'Fristen (z. B. Personalausweis)',
+  care: 'Betreuungs-Warnungen (14 und 3 Tage vorher)',
+  vacation: 'Urlaubskonto \u00fcberzogen',
+};
+
 /** Einstellungen (Zahnrad in der Kopfzeile). focus = Abschnitt, der aufgeklappt und angesprungen wird (z. B. „sync“). */
 export function Settings({ focus }: { focus?: string }) {
   const { settings, sync: st, hd, cal, readOnly } = useStore();
@@ -37,7 +48,7 @@ export function Settings({ focus }: { focus?: string }) {
   const [icsText, setIcsText] = useState('');
   const [icsMsg, setIcsMsg] = useState('');
   const icsFile = useRef<HTMLInputElement>(null);
-  const upcoming = buildNotices(cal, new Date(), today());
+  const upcoming = buildNotices(cal, new Date(), today(), settings.notifyCats);
 
   const importIcs = (text: string) => {
     const evs = parseIcs(text);
@@ -89,6 +100,9 @@ export function Settings({ focus }: { focus?: string }) {
         <label class="check"><input type="checkbox" checked={settings.notifyPartner} onChange={(e) => updateSettings({ notifyPartner: (e.target as HTMLInputElement).checked })} /> Hinweis, wenn {partnerName} etwas einträgt oder ändert</label>
         <p class="hint">Bei geöffneter App sofort, sonst über den Hintergrund-Abgleich nach etwa 15 Minuten. Einkaufsliste und Einstellungen lösen keinen Hinweis aus.</p>
         <label class="check"><input type="checkbox" checked={settings.notify} onChange={(e) => updateSettings({ notify: (e.target as HTMLInputElement).checked })} /> Erinnerungen, Tages- und Wochenvorschau, Betreuungs-Warnungen</label>
+        {settings.notify && NOTICE_CATS.map((c) => (
+          <label class="check small" key={c}><input type="checkbox" checked={settings.notifyCats[c]} onChange={(e) => updateSettings({ notifyCats: { ...settings.notifyCats, [c]: (e.target as HTMLInputElement).checked } })} /> {NOTICE_CAT_LABEL[c]}</label>
+        ))}
         <p class="hint">{upcoming.length} Benachrichtigungen geplant (nächste 60 Tage). Tagesvorschau 07:00 · Wochenvorschau Sonntag 18:00 · Termine 1 Std. und 1 Tag vorher · Betreuungslücken 14 und 3 Tage vorher.</p>
       </Group>
 

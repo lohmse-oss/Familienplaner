@@ -16,7 +16,7 @@ import { gapRuns, nextGap } from './gaps';
 import { parseIcs, toIcs } from './ics';
 import { EMAIL_RE, inviteMail, invitePayload, validInvite, whenText } from './invite';
 import { planPresence } from './presence';
-import { buildNotices } from './notify';
+import { ALL_NOTICE_CATS, buildNotices } from './notify';
 import { budget, vacationReport } from './report';
 import { doneMeals, mealOn, nextFreeMealDay, overdueMeals, plannedMeals, poolMeals, swapMeals } from './meals';
 import type { HolidayData, Item, PersonId } from './types';
@@ -164,6 +164,19 @@ describe('Benachrichtigungen', () => {
     const cal = buildCalendar([], data);
     const notices = buildNotices(cal, day('2027-07-10'), '2027-07-10');
     expect(notices.every((n) => n.at.getTime() > day('2027-07-10').getTime())).toBe(true);
+  });
+  it('Kategorien abschaltbar: vacation/week ausblenden', () => {
+    const cal = buildCalendar(
+      [vac('betty', '2027-03-01', '2027-03-12'), item({ kind: 'config', id: 'config:betty:2027', start: '2027-01-01', entitlement: 5 })],
+      data,
+    );
+    const all = buildNotices(cal, day('2027-06-01', '08:00'), '2027-06-01');
+    expect(all.some((n) => n.title.includes('Urlaubskonto'))).toBe(true);
+    expect(all.some((n) => n.title.startsWith('Wochenvorschau'))).toBe(true);
+    const off = buildNotices(cal, day('2027-06-01', '08:00'), '2027-06-01', { ...ALL_NOTICE_CATS, vacation: false, week: false });
+    expect(off.some((n) => n.title.includes('Urlaubskonto'))).toBe(false);
+    expect(off.some((n) => n.title.startsWith('Wochenvorschau'))).toBe(false);
+    expect(off.length).toBeGreaterThan(0); // Rest bleibt geplant
   });
 });
 
