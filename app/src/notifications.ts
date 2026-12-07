@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { buildNotices } from './core/notify';
+import { ALL_NOTICE_CATS, buildNotices, type NoticeCats } from './core/notify';
 import { today } from './core/dates';
 import type { Calendar } from './core/calendar';
 
@@ -7,7 +7,7 @@ import type { Calendar } from './core/calendar';
  * Plant alle anstehenden Erinnerungen als lokale Benachrichtigungen auf dem Gerät
  * (funktionieren auch offline). Wird bei jeder Änderung/Synchronisierung neu berechnet.
  */
-export async function scheduleNotifications(cal: Calendar, enabled: boolean): Promise<number> {
+export async function scheduleNotifications(cal: Calendar, enabled: boolean, cats: NoticeCats = ALL_NOTICE_CATS): Promise<number> {
   if (!Capacitor.isNativePlatform()) return 0;
   const { LocalNotifications } = await import('@capacitor/local-notifications');
   const pending = await LocalNotifications.getPending();
@@ -19,7 +19,7 @@ export async function scheduleNotifications(cal: Calendar, enabled: boolean): Pr
     const r = await LocalNotifications.requestPermissions();
     if (r.display !== 'granted') return 0;
   }
-  const notices = buildNotices(cal, new Date(), today());
+  const notices = buildNotices(cal, new Date(), today(), cats);
   if (!notices.length) return 0;
   await LocalNotifications.schedule({
     notifications: notices.map((n, i) => ({
