@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { BUILD } from '../build';
 import { fmt, today } from '../core/dates';
 import { parseIcs } from '../core/ics';
-import { NOTICE_CATS, buildNotices, type NoticeCat } from '../core/notify';
+import { buildNotices, type DayFreq, type NoticeCat } from '../core/notify';
 import { PERSONS, type PersonId } from '../core/types';
 import { batch, newId, saveItem, sync, updateSettings, useStore } from '../store';
 import { Chips } from './common';
@@ -25,16 +25,8 @@ function Group({ id, icon, title, summary, open, children }: { id?: string; icon
 
 const WHO: PersonId[] = ['sebastian', 'betty', 'ida'];
 
-const NOTICE_CAT_LABEL: Record<NoticeCat, string> = {
-  day: 'Tagesvorschau (t\u00e4glich 07:00)',
-  week: 'Wochenvorschau (Sonntag 18:00)',
-  events: 'Termine (1 Stunde und 1 Tag vorher)',
-  tasks: 'Aufgaben',
-  birthdays: 'Geburtstage',
-  deadlines: 'Fristen (z. B. Personalausweis)',
-  care: 'Betreuungs-Warnungen (14 und 3 Tage vorher)',
-  vacation: 'Urlaubskonto \u00fcberzogen',
-};
+const DAY_FREQ_LABEL: Record<DayFreq, string> = { daily: 'T\u00e4glich', workdays: 'Nur Werktage', weekend: 'Nur Wochenende' };
+const daysLabel = (d: number) => (d === 1 ? '1 Tag' : d === 7 ? '1 Woche' : d === 14 ? '2 Wochen' : `${d} Tage`);
 
 /** Einstellungen (Zahnrad in der Kopfzeile). focus = Abschnitt, der aufgeklappt und angesprungen wird (z. B. „sync“). */
 export function Settings({ focus }: { focus?: string }) {
@@ -48,7 +40,7 @@ export function Settings({ focus }: { focus?: string }) {
   const [icsText, setIcsText] = useState('');
   const [icsMsg, setIcsMsg] = useState('');
   const icsFile = useRef<HTMLInputElement>(null);
-  const upcoming = buildNotices(cal, new Date(), today(), settings.notifyCats);
+  const upcoming = buildNotices(cal, new Date(), today(), settings.notifyCats, settings.noticePrefs);
 
   const importIcs = (text: string) => {
     const evs = parseIcs(text);
@@ -63,6 +55,7 @@ export function Settings({ focus }: { focus?: string }) {
     setIcsMsg(`${evs.length} Termin${evs.length === 1 ? '' : 'e'} importiert.`);
   };
   const partnerName = settings.me === 'betty' ? 'Sebastian' : settings.me === 'sebastian' ? 'Betty' : 'Sebastian und Betty';
+  const cat = (c: NoticeCat, checked: boolean) => updateSettings({ notifyCats: { ...settings.notifyCats, [c]: checked } });
 
   const status = {
     off: 'nicht verbunden – Daten liegen nur auf diesem Handy',
@@ -96,14 +89,58 @@ export function Settings({ focus }: { focus?: string }) {
         <p class={`hint ${st.status === 'error' ? 'neg' : ''}`}>{status}</p>
       </Group>
 
-      <Group icon="bell" title="Hinweise" summary={settings.notify || settings.notifyPartner ? 'an' : 'aus'}>
+      <Group icon="bell" id="notify" title="Hinweise" summary={settings.notify || settings.notifyPartner ? 'an' : 'aus'}>
         <label class="check"><input type="checkbox" checked={settings.notifyPartner} onChange={(e) => updateSettings({ notifyPartner: (e.target as HTMLInputElement).checked })} /> Hinweis, wenn {partnerName} etwas einträgt oder ändert</label>
         <p class="hint">Bei geöffneter App sofort, sonst über den Hintergrund-Abgleich nach etwa 15 Minuten. Einkaufsliste und Einstellungen lösen keinen Hinweis aus.</p>
-        <label class="check"><input type="checkbox" checked={settings.notify} onChange={(e) => updateSettings({ notify: (e.target as HTMLInputElement).checked })} /> Erinnerungen, Tages- und Wochenvorschau, Betreuungs-Warnungen</label>
-        {settings.notify && NOTICE_CATS.map((c) => (
-          <label class="check small" key={c}><input type="checkbox" checked={settings.notifyCats[c]} onChange={(e) => updateSettings({ notifyCats: { ...settings.notifyCats, [c]: (e.target as HTMLInputElement).checked } })} /> {NOTICE_CAT_LABEL[c]}</label>
-        ))}
-        <p class="hint">{upcoming.length} Benachrichtigungen geplant (nächste 60 Tage). Tagesvorschau 07:00 · Wochenvorschau Sonntag 18:00 · Termine 1 Std. und 1 Tag vorher · Betreuungslücken 14 und 3 Tage vorher.</p>
+        <label class="check"><input type="checkbox" checked={settings.notify} onChange={(e) => updateSettings({ notify: (e.target as HTMLInputElement).checked })} /> <b>Erinnerungen, Vorschauen &amp; Warnungen</b> (lokal auf dem Handy, auch offline)</label>
+        {settings.notify && (
+          <>
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.day} onChange={(e) => cat('day', (e.target as HTMLInputElement).checked)} /> Tagesvorschau um 07:00</label>
+            <div class="sub">
+              <Chips<DayFreq>
+                options={(Object.keys(DAY_FREQ_LABEL) as DayFreq[]).map((f) => ({ value: f, label: DAY_FREQ_LABEL[f] }))}
+                value={[settings.noticePrefs.dayFreq]}
+                onChange={(v) => updateSettings({ noticePrefs: { ...settings.noticePrefs, dayFreq: v[0] } })}
+              />
+            </div>
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.week} onChange={(e) => cat('week', (e.target as HTMLInputElement).checked)} /> Wochenvorschau (Sonntag 18:00)</label>
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.events} onChange={(e) => cat('events', (e.target as HTMLInputElement).checked)} /> Termine 1 Stunde vorher</label>
+            <div class="sub">
+              <label>Frühestens melden:</label>
+              <Chips<string>
+                options={[0, 1, 2, 3, 7].map((d) => ({ value: String(d), label: d === 0 ? 'Nur 1 Std. vorher' : `${daysLabel(d)} vorher` }))}
+                value={[String(settings.noticePrefs.eventLeadDays)]}
+                onChange={(v) => updateSettings({ noticePrefs: { ...settings.noticePrefs, eventLeadDays: Number(v[0]) } })}
+              />
+            </div>
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.tasks} onChange={(e) => cat('tasks', (e.target as HTMLInputElement).checked)} /> Aufgaben am Fälligkeitstag (08:00)</label>
+            <div class="sub">
+              <label class="check small"><input type="checkbox" checked={settings.noticePrefs.taskRepeat} onChange={(e) => updateSettings({ noticePrefs: { ...settings.noticePrefs, taskRepeat: (e.target as HTMLInputElement).checked } })} /> Fällige und überfällige täglich erneut melden, bis erledigt</label>
+            </div>
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.birthdays} onChange={(e) => cat('birthdays', (e.target as HTMLInputElement).checked)} /> Geburtstage (1 Tag vorher und am Tag)</label>
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.deadlines} onChange={(e) => cat('deadlines', (e.target as HTMLInputElement).checked)} /> Fristen wie Personalausweis (Vorlaufbeginn + Fälligkeitstag)</label>
+            <div class="sub">
+              <label>Zusätzlich vor Ablauf:</label>
+              <Chips<string>
+                options={[0, 1, 3, 7, 14].map((d) => ({ value: String(d), label: d === 0 ? 'Nur Standard' : `${daysLabel(d)} vorher` }))}
+                value={[String(settings.noticePrefs.deadlineLeadDays)]}
+                onChange={(v) => updateSettings({ noticePrefs: { ...settings.noticePrefs, deadlineLeadDays: Number(v[0]) } })}
+              />
+            </div>
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.care} onChange={(e) => cat('care', (e.target as HTMLInputElement).checked)} /> Betreuungs-Warnungen bei ungeklärten Tagen</label>
+            <div class="sub">
+              <label>Erste Warnung:</label>
+              <Chips<string>
+                options={[7, 14, 21, 30].map((d) => ({ value: String(d), label: daysLabel(d) }))}
+                value={[String(settings.noticePrefs.careLeadDays)]}
+                onChange={(v) => updateSettings({ noticePrefs: { ...settings.noticePrefs, careLeadDays: Number(v[0]) } })}
+              />
+              <p class="hint">Danach erneut 3 Tage vorher.</p>
+            </div>
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.vacation} onChange={(e) => cat('vacation', (e.target as HTMLInputElement).checked)} /> Urlaubskonto überzogen</label>
+          </>
+        )}
+        <p class="hint">{upcoming.length} Benachrichtigungen geplant (nächste 60 Tage). Tagesvorschau {DAY_FREQ_LABEL[settings.noticePrefs.dayFreq].toLowerCase()} 07:00 · Wochenvorschau Sonntag 18:00 · Termine 1 Std.{settings.noticePrefs.eventLeadDays > 0 ? ` und ${daysLabel(settings.noticePrefs.eventLeadDays)}` : ''} vorher · Betreuung {daysLabel(settings.noticePrefs.careLeadDays)} und 3 Tage vorher.</p>
       </Group>
 
       <Group icon="sun" title="Darstellung & Widget" summary={`${settings.theme === 'system' ? 'Wie das Handy' : settings.theme === 'dark' ? 'Dunkel' : 'Hell'} · Widget ${{ transparent: 'transparent', glass: 'Glas', dark: 'dunkel', light: 'hell' }[settings.widgetStyle]}`}>

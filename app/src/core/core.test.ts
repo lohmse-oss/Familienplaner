@@ -16,7 +16,7 @@ import { gapRuns, nextGap } from './gaps';
 import { parseIcs, toIcs } from './ics';
 import { EMAIL_RE, inviteMail, invitePayload, validInvite, whenText } from './invite';
 import { planPresence } from './presence';
-import { ALL_NOTICE_CATS, buildNotices } from './notify';
+import { ALL_NOTICE_CATS, DEFAULT_NOTICE_PREFS, buildNotices } from './notify';
 import { budget, vacationReport } from './report';
 import { doneMeals, mealOn, nextFreeMealDay, overdueMeals, plannedMeals, poolMeals, swapMeals } from './meals';
 import type { HolidayData, Item, PersonId } from './types';
@@ -177,6 +177,66 @@ describe('Benachrichtigungen', () => {
     expect(off.some((n) => n.title.includes('Urlaubskonto'))).toBe(false);
     expect(off.some((n) => n.title.startsWith('Wochenvorschau'))).toBe(false);
     expect(off.length).toBeGreaterThan(0); // Rest bleibt geplant
+  });
+  const at = (n: { at: Date }) => `${n.at.getFullYear()}-${String(n.at.getMonth() + 1).padStart(2, '0')}-${String(n.at.getDate()).padStart(2, '0')} ${String(n.at.getHours()).padStart(2, '0')}:${String(n.at.getMinutes()).padStart(2, '0')}`;
+  it('Vorlauf Termine: frühestens X Tage vorher (Standard 1 Tag, 0 = nur 1 Std.)', () => {
+    const cal = buildCalendar([item({ kind: 'event', sub: 'arzt', title: 'Kinderarzt', persons: ['irma'], start: '2027-07-14', time: '15:30' })], data);
+    const dflt = buildNotices(cal, day('2027-06-20'), '2027-06-20');
+    expect(dflt.some((n) => n.title === 'Morgen' && at(n) === '2027-07-13 18:00' && n.body.includes('Kinderarzt'))).toBe(true);
+    const d3 = buildNotices(cal, day('2027-06-20'), '2027-06-20', ALL_NOTICE_CATS, { ...DEFAULT_NOTICE_PREFS, eventLeadDays: 3 });
+    expect(d3.some((n) => n.title === 'In 3 Tagen' && at(n) === '2027-07-11 18:00')).toBe(true);
+    expect(d3.some((n) => n.title === 'Morgen')).toBe(false);
+    const d0 = buildNotices(cal, day('2027-06-20'), '2027-06-20', ALL_NOTICE_CATS, { ...DEFAULT_NOTICE_PREFS, eventLeadDays: 0 });
+    expect(d0.some((n) => n.title === 'In 1 Stunde' && n.body.includes('Kinderarzt'))).toBe(true);
+    expect(d0.some((n) => n.body.includes('Kinderarzt') && at(n) === '2027-07-13 18:00')).toBe(false);
+  });
+  it('Tagesvorschau-Frequenz: nur Werktage bzw. nur Wochenende', () => {
+    const cal = buildCalendar(
+      [
+        item({ kind: 'event', sub: 'sonstiges', title: 'So-Termin', persons: [], start: '2027-06-20' }),
+        item({ kind: 'event', sub: 'sonstiges', title: 'Mo-Termin', persons: [], start: '2027-06-21' }),
+        item({ kind: 'event', sub: 'sonstiges', title: 'Sa-Termin', persons: [], start: '2027-06-26' }),
+      ],
+      data,
+    );
+    const today = (n: { title: string; at: Date }) => n.title === 'Heute';
+    const wd = buildNotices(cal, day('2027-06-20'), '2027-06-20', ALL_NOTICE_CATS, { ...DEFAULT_NOTICE_PREFS, dayFreq: 'workdays' }).filter(today).map(at);
+    expect(wd).toContain('2027-06-21 07:00');
+    expect(wd).not.toContain('2027-06-20 07:00'); // Sonntag
+    expect(wd).not.toContain('2027-06-26 07:00'); // Samstag
+    const we = buildNotices(cal, day('2027-06-20'), '2027-06-20', ALL_NOTICE_CATS, { ...DEFAULT_NOTICE_PREFS, dayFreq: 'weekend' }).filter(today).map(at);
+    expect(we).toContain('2027-06-20 07:00');
+    expect(we).toContain('2027-06-26 07:00');
+    expect(we).not.toContain('2027-06-21 07:00'); // Montag
+  });
+  it('Fristen: zusätzlich X Tage vor Ablauf melden', () => {
+    const cal = buildCalendar([item({ kind: 'task', title: 'Ausweis', start: '2027-07-10', lead: '1m' })], data);
+    const dflt = buildNotices(cal, day('2027-06-01'), '2027-06-01');
+    expect(dflt.some((n) => n.title === 'Frist beachten' && at(n) === '2027-06-10 08:00')).toBe(true); // Vorlaufbeginn
+    expect(dflt.some((n) => n.title.includes('läuft in'))).toBe(false);
+    const d3 = buildNotices(cal, day('2027-06-01'), '2027-06-01', ALL_NOTICE_CATS, { ...DEFAULT_NOTICE_PREFS, deadlineLeadDays: 3 });
+    expect(d3.some((n) => n.title === 'Frist läuft in 3 Tagen ab' && at(n) === '2027-07-07 08:00' && n.body.includes('10.07.2027'))).toBe(true);
+  });
+  it('Betreuung: erste Warnung X Tage vorher, Wiederholung 3 Tage vorher', () => {
+    const cal = buildCalendar([item({ kind: 'event', sub: 'arzt', title: 'Kinderarzt', persons: ['irma'], start: '2027-07-14', time: '15:30' })], data);
+    const gap = (ns: { title: string; at: Date }[]) => ns.filter((n) => n.title.startsWith('Betreuung')).map(at);
+    expect(gap(buildNotices(cal, day('2027-06-20'), '2027-06-20'))).toEqual(['2027-06-28 09:00', '2027-07-09 09:00']);
+    const n7 = buildNotices(cal, day('2027-06-20'), '2027-06-20', ALL_NOTICE_CATS, { ...DEFAULT_NOTICE_PREFS, careLeadDays: 7 });
+    expect(gap(n7)).toEqual(['2027-07-05 09:00', '2027-07-09 09:00']);
+    const n3 = buildNotices(cal, day('2027-06-20'), '2027-06-20', ALL_NOTICE_CATS, { ...DEFAULT_NOTICE_PREFS, careLeadDays: 3 });
+    expect(gap(n3)).toEqual(['2027-07-09 09:00']); // keine Doppelung bei 3 Tagen
+  });
+  it('Aufgaben: überfällige bei taskRepeat täglich erneut bis erledigt', () => {
+    const cal = buildCalendar([item({ kind: 'task', title: 'Steuer', start: '2027-06-18' })], data);
+    const off = buildNotices(cal, day('2027-06-20'), '2027-06-20');
+    expect(off.some((n) => n.title.includes('überfällig'))).toBe(false);
+    const on = buildNotices(cal, day('2027-06-20'), '2027-06-20', ALL_NOTICE_CATS, { ...DEFAULT_NOTICE_PREFS, taskRepeat: true });
+    const over = on.filter((n) => n.title === 'Aufgabe überfällig!').map(at);
+    expect(over).toContain('2027-06-20 08:00');
+    expect(over).toContain('2027-06-25 08:00'); // läuft täglich weiter
+    expect(on.find((n) => n.title === 'Aufgabe überfällig!')?.body).toContain('fällig seit 18.06.2027');
+    const done = buildCalendar([item({ kind: 'task', title: 'Steuer', start: '2027-06-18', done: true })], data);
+    expect(buildNotices(done, day('2027-06-20'), '2027-06-20', ALL_NOTICE_CATS, { ...DEFAULT_NOTICE_PREFS, taskRepeat: true }).some((n) => n.title.includes('überfällig'))).toBe(false);
   });
 });
 
