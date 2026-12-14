@@ -271,6 +271,8 @@ h1, h2, h3 { margin: 0; }
 .sheet-foot { border-top: 1px solid var(--line); padding: 10px 16px 12px; background: var(--card); }
 .foot-input { width: 100%; padding: 9px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--bg); margin-bottom: 6px; }
 .check.small { font-size: 12.5px; margin: 2px 0 4px; display: flex; gap: 8px; align-items: center; }
+.sub { margin: 0 0 8px 26px; display: grid; gap: 4px; }
+.sub .chips { margin: 0; }
 .chips.scroll { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; -webkit-overflow-scrolling: touch; }
 .chips.scroll .chip { white-space: nowrap; flex-shrink: 0; }
 .chips.tight { margin-bottom: 6px; }
