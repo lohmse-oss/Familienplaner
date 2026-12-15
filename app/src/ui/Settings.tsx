@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { BUILD } from '../build';
 import { fmt, today } from '../core/dates';
 import { parseIcs } from '../core/ics';
-import { buildNotices, type DayFreq, type NoticeCat } from '../core/notify';
+import { LEAD_CHOICES, LEAD_LABEL, buildNotices, type DayFreq, type LeadChoice, type NoticeCat } from '../core/notify';
 import { PERSONS, type PersonId } from '../core/types';
 import { batch, newId, saveItem, sync, updateSettings, useStore } from '../store';
 import { Chips } from './common';
@@ -26,7 +26,6 @@ function Group({ id, icon, title, summary, open, children }: { id?: string; icon
 const WHO: PersonId[] = ['sebastian', 'betty', 'ida'];
 
 const DAY_FREQ_LABEL: Record<DayFreq, string> = { daily: 'T\u00e4glich', workdays: 'Nur Werktage', weekend: 'Nur Wochenende' };
-const daysLabel = (d: number) => (d === 1 ? '1 Tag' : d === 7 ? '1 Woche' : d === 14 ? '2 Wochen' : `${d} Tage`);
 
 /** Einstellungen (Zahnrad in der Kopfzeile). focus = Abschnitt, der aufgeklappt und angesprungen wird (z. B. „sync“). */
 export function Settings({ focus }: { focus?: string }) {
@@ -56,6 +55,15 @@ export function Settings({ focus }: { focus?: string }) {
   };
   const partnerName = settings.me === 'betty' ? 'Sebastian' : settings.me === 'sebastian' ? 'Betty' : 'Sebastian und Betty';
   const cat = (c: NoticeCat, checked: boolean) => updateSettings({ notifyCats: { ...settings.notifyCats, [c]: checked } });
+  const setLead = (c: NoticeCat, v: LeadChoice) => updateSettings({ noticePrefs: { ...settings.noticePrefs, lead: { ...settings.noticePrefs.lead, [c]: v } } });
+  const leadSel = (c: NoticeCat) => (
+    <div class="sub">
+      <label>Melden:</label>
+      <select value={settings.noticePrefs.lead[c]} onChange={(e) => setLead(c, (e.target as HTMLSelectElement).value as LeadChoice)}>
+        {LEAD_CHOICES.map((l) => <option key={l} value={l}>{LEAD_LABEL[l]}</option>)}
+      </select>
+    </div>
+  );
 
   const status = {
     off: 'nicht verbunden – Daten liegen nur auf diesem Handy',
@@ -103,44 +111,27 @@ export function Settings({ focus }: { focus?: string }) {
                 onChange={(v) => updateSettings({ noticePrefs: { ...settings.noticePrefs, dayFreq: v[0] } })}
               />
             </div>
-            <label class="check small"><input type="checkbox" checked={settings.notifyCats.week} onChange={(e) => cat('week', (e.target as HTMLInputElement).checked)} /> Wochenvorschau (Sonntag 18:00)</label>
-            <label class="check small"><input type="checkbox" checked={settings.notifyCats.events} onChange={(e) => cat('events', (e.target as HTMLInputElement).checked)} /> Termine 1 Stunde vorher</label>
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.week} onChange={(e) => cat('week', (e.target as HTMLInputElement).checked)} /> Wochenvorschau (18:00)</label>
+            {leadSel('week')}
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.events} onChange={(e) => cat('events', (e.target as HTMLInputElement).checked)} /> Termine</label>
+            {leadSel('events')}
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.tasks} onChange={(e) => cat('tasks', (e.target as HTMLInputElement).checked)} /> Aufgaben &amp; Fristen am Fälligkeitstag (08:00)</label>
+            {leadSel('tasks')}
             <div class="sub">
-              <label>Frühestens melden:</label>
-              <Chips<string>
-                options={[0, 1, 2, 3, 7].map((d) => ({ value: String(d), label: d === 0 ? 'Nur 1 Std. vorher' : `${daysLabel(d)} vorher` }))}
-                value={[String(settings.noticePrefs.eventLeadDays)]}
-                onChange={(v) => updateSettings({ noticePrefs: { ...settings.noticePrefs, eventLeadDays: Number(v[0]) } })}
-              />
+              <label class="check small"><input type="checkbox" checked={settings.noticePrefs.taskRepeat} onChange={(e) => updateSettings({ noticePrefs: { ...settings.noticePrefs, taskRepeat: (e.target as HTMLInputElement).checked } })} /> Überfällige täglich erneut melden, bis erledigt</label>
             </div>
-            <label class="check small"><input type="checkbox" checked={settings.notifyCats.tasks} onChange={(e) => cat('tasks', (e.target as HTMLInputElement).checked)} /> Aufgaben am Fälligkeitstag (08:00)</label>
-            <div class="sub">
-              <label class="check small"><input type="checkbox" checked={settings.noticePrefs.taskRepeat} onChange={(e) => updateSettings({ noticePrefs: { ...settings.noticePrefs, taskRepeat: (e.target as HTMLInputElement).checked } })} /> Fällige und überfällige täglich erneut melden, bis erledigt</label>
-            </div>
-            <label class="check small"><input type="checkbox" checked={settings.notifyCats.birthdays} onChange={(e) => cat('birthdays', (e.target as HTMLInputElement).checked)} /> Geburtstage (1 Tag vorher und am Tag)</label>
-            <label class="check small"><input type="checkbox" checked={settings.notifyCats.deadlines} onChange={(e) => cat('deadlines', (e.target as HTMLInputElement).checked)} /> Fristen wie Personalausweis (Vorlaufbeginn + Fälligkeitstag)</label>
-            <div class="sub">
-              <label>Zusätzlich vor Ablauf:</label>
-              <Chips<string>
-                options={[0, 1, 3, 7, 14].map((d) => ({ value: String(d), label: d === 0 ? 'Nur Standard' : `${daysLabel(d)} vorher` }))}
-                value={[String(settings.noticePrefs.deadlineLeadDays)]}
-                onChange={(v) => updateSettings({ noticePrefs: { ...settings.noticePrefs, deadlineLeadDays: Number(v[0]) } })}
-              />
-            </div>
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.birthdays} onChange={(e) => cat('birthdays', (e.target as HTMLInputElement).checked)} /> Geburtstage</label>
+            {leadSel('birthdays')}
+            <label class="check small"><input type="checkbox" checked={settings.notifyCats.deadlines} onChange={(e) => cat('deadlines', (e.target as HTMLInputElement).checked)} /> Fristen wie Personalausweis (zusätzlich zum Vorlauf)</label>
+            {leadSel('deadlines')}
             <label class="check small"><input type="checkbox" checked={settings.notifyCats.care} onChange={(e) => cat('care', (e.target as HTMLInputElement).checked)} /> Betreuungs-Warnungen bei ungeklärten Tagen</label>
-            <div class="sub">
-              <label>Erste Warnung:</label>
-              <Chips<string>
-                options={[7, 14, 21, 30].map((d) => ({ value: String(d), label: daysLabel(d) }))}
-                value={[String(settings.noticePrefs.careLeadDays)]}
-                onChange={(v) => updateSettings({ noticePrefs: { ...settings.noticePrefs, careLeadDays: Number(v[0]) } })}
-              />
-              <p class="hint">Danach erneut 3 Tage vorher.</p>
-            </div>
+            {leadSel('care')}
+            <div class="sub"><p class="hint">Bei Vorlauf über 3 Tage zusätzlich erneut 3 Tage vorher.</p></div>
             <label class="check small"><input type="checkbox" checked={settings.notifyCats.vacation} onChange={(e) => cat('vacation', (e.target as HTMLInputElement).checked)} /> Urlaubskonto überzogen</label>
+            {leadSel('vacation')}
           </>
         )}
-        <p class="hint">{upcoming.length} Benachrichtigungen geplant (nächste 60 Tage). Tagesvorschau {DAY_FREQ_LABEL[settings.noticePrefs.dayFreq].toLowerCase()} 07:00 · Wochenvorschau Sonntag 18:00 · Termine 1 Std.{settings.noticePrefs.eventLeadDays > 0 ? ` und ${daysLabel(settings.noticePrefs.eventLeadDays)}` : ''} vorher · Betreuung {daysLabel(settings.noticePrefs.careLeadDays)} und 3 Tage vorher.</p>
+        <p class="hint">{upcoming.length} Benachrichtigungen geplant (nächste 60 Tage). Tagesvorschau {DAY_FREQ_LABEL[settings.noticePrefs.dayFreq].toLowerCase()} 07:00 · Wochenvorschau {LEAD_LABEL[settings.noticePrefs.lead.week].toLowerCase()} 18:00 · Termine {LEAD_LABEL[settings.noticePrefs.lead.events].toLowerCase()} · Betreuung {LEAD_LABEL[settings.noticePrefs.lead.care].toLowerCase()}.</p>
       </Group>
 
       <Group icon="sun" title="Darstellung & Widget" summary={`${settings.theme === 'system' ? 'Wie das Handy' : settings.theme === 'dark' ? 'Dunkel' : 'Hell'} · Widget ${{ transparent: 'transparent', glass: 'Glas', dark: 'dunkel', light: 'hell' }[settings.widgetStyle]}`}>

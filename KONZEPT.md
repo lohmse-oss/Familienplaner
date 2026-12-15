@@ -146,9 +146,10 @@ Das gilt für Urlaubskonto, Zeiträume, Brückentage-Kosten und die Vorschau im 
 ## Benachrichtigungen (lokal auf dem Handy, auch offline)
 Standards: Tagesvorschau 07:00 · Wochenvorschau Sonntag 18:00 · Termine 1 Std. und 1 Tag vorher (mit Warnung „niemand zuständig“) ·
 Betreuungslücken 14 und 3 Tage vorher · Aufgaben am Fälligkeitstag · Geburtstage (1 Tag vorher und am Tag) · Fristen am Vorlaufbeginn und Fälligkeitstag.
-In den Einstellungen (Gruppe „Hinweise“) pro Kategorie an/aus sowie Frequenz und Vorlauf einstellbar: Tagesvorschau täglich/nur Werktage/nur Wochenende ·
-Termine frühestens X Tage vorher (0 = nur 1 Std.) · Aufgaben überfällig täglich erneut bis erledigt · Fristen zusätzlich X Tage vor Ablauf ·
-erste Betreuungswarnung X Tage vorher (Wiederholung 3 Tage vorher). Phase 2: Sofort-Push „Betty hat etwas geändert“ (FCM).
+In den Einstellungen (Gruppe „Hinweise“) pro Kategorie an/aus; Frequenz und Vorlauf per Dropdown (überall die gleiche Auswahl:
+Am Tag · 1 Stunde vorher · 1 Tag vorher · 2/3 Tage vorher · 1 Woche · 2 Wochen vorher): Tagesvorschau zusätzlich Frequenz täglich/nur Werktage/nur Wochenende ·
+Aufgaben überfällig täglich erneut bis erledigt (Checkbox) · Betreuungswarnung bei Vorlauf über 3 Tage zusätzlich erneut 3 Tage vorher.
+Phase 2: Sofort-Push „Betty hat etwas geändert“ (FCM).
 
 ## Technik
 * **App:** Preact + TypeScript, als Android-APK über Capacitor. Local-first: alles funktioniert offline.
