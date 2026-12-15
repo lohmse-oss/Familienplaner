@@ -19,15 +19,50 @@ export const ALL_NOTICE_CATS: NoticeCats = { day: true, week: true, events: true
 /** Frequenz der Tagesvorschau. */
 export type DayFreq = 'daily' | 'workdays' | 'weekend';
 
-/** Feineinstellungen je Kategorie: Frequenz und frühestmöglicher Vorlauf in Tagen. */
+/** Einheitliche Vorlauf-Auswahl („Melden“) für alle Kategorien – überall die gleiche Liste. */
+export const LEAD_CHOICES = ['day', '1h', '1d', '2d', '3d', '7d', '14d'] as const;
+export type LeadChoice = (typeof LEAD_CHOICES)[number];
+export const LEAD_LABEL: Record<LeadChoice, string> = {
+  day: 'Am Tag',
+  '1h': '1 Stunde vorher',
+  '1d': '1 Tag vorher',
+  '2d': '2 Tage vorher',
+  '3d': '3 Tage vorher',
+  '7d': '1 Woche vorher',
+  '14d': '2 Wochen vorher',
+};
+/** Vorlauf in Tagen; „1 Stunde vorher“ zählt bei zeitlosen Kategorien wie „Am Tag“. */
+export const leadDays = (c: LeadChoice): number => (c === 'day' || c === '1h' ? 0 : Number(c.slice(0, -1)));
+
+/** Feineinstellungen: Frequenz der Tagesvorschau und einheitlicher Vorlauf je Kategorie. */
 export interface NoticePrefs {
   dayFreq: DayFreq; // Tagesvorschau: täglich / nur Werktage / nur Wochenende
-  eventLeadDays: number; // Termine: frühestens X Tage vorher melden (neben 1 Std.); 0 = nur 1 Std. vorher
   taskRepeat: boolean; // fällige/überfällige offene Aufgaben täglich erneut melden, bis erledigt
-  deadlineLeadDays: number; // Fristen: zusätzlich X Tage vor Ablauf melden (neben Vorlaufbeginn und Fälligkeitstag)
-  careLeadDays: number; // Betreuung: erste Warnung X Tage vorher (Wiederholung 3 Tage vorher)
+  lead: Record<NoticeCat, LeadChoice>; // wann je Kategorie melden
 }
-export const DEFAULT_NOTICE_PREFS: NoticePrefs = { dayFreq: 'daily', eventLeadDays: 1, taskRepeat: false, deadlineLeadDays: 0, careLeadDays: 14 };
+export const DEFAULT_NOTICE_PREFS: NoticePrefs = {
+  dayFreq: 'daily',
+  taskRepeat: false,
+  lead: { day: 'day', week: 'day', events: '1d', tasks: 'day', birthdays: '1d', deadlines: 'day', care: '14d', vacation: 'day' },
+};
+
+/** Ältere Versionen (numerische Felder eventLeadDays/deadlineLeadDays/careLeadDays) in die einheitliche Auswahl übernehmen. */
+export function normalizeNoticePrefs(raw: Partial<NoticePrefs> & Record<string, unknown>): NoticePrefs {
+  const p = raw as Partial<NoticePrefs> & { eventLeadDays?: number; deadlineLeadDays?: number; careLeadDays?: number };
+  const num = (n: number | undefined, zero: LeadChoice, dflt: LeadChoice): LeadChoice =>
+    n === undefined ? dflt : n === 0 ? zero : (LEAD_CHOICES.find((c) => c !== '1h' && leadDays(c) === n) ?? dflt);
+  const lead = { ...DEFAULT_NOTICE_PREFS.lead, ...(p.lead as Partial<Record<NoticeCat, LeadChoice>> | undefined) } as Record<NoticeCat, LeadChoice>;
+  if (!p.lead) {
+    lead.events = num(p.eventLeadDays, '1h', '1d');
+    lead.deadlines = num(p.deadlineLeadDays, 'day', 'day');
+    lead.care = num(p.careLeadDays, 'day', '14d');
+  }
+  return {
+    dayFreq: p.dayFreq === 'workdays' || p.dayFreq === 'weekend' ? p.dayFreq : 'daily',
+    taskRepeat: p.taskRepeat === true,
+    lead,
+  };
+}
 
 const HORIZON_DAYS = 60;
 
@@ -77,20 +112,30 @@ export function buildNotices(cal: Calendar, now: Date, today: string, cats: Noti
       const who = e.persons.map(name).join('/');
       const warn = needsOwner(e) && !e.owner ? ' – ⚠ noch niemand zuständig' : e.owner ? ` – ${name(e.owner)} kümmert sich` : '';
       const label = `${e.title ?? 'Termin'}${who ? ` (${who})` : ''}${warn}`;
-      if (e.time) push(new Date(local(date, e.time).getTime() - 3600_000), 'In 1 Stunde', `${e.time} ${label}`);
-      if (prefs.eventLeadDays > 0) {
-        const leadAt = local(addDays(date, -prefs.eventLeadDays), '18:00');
-        push(leadAt, prefs.eventLeadDays === 1 ? 'Morgen' : `In ${prefs.eventLeadDays} Tagen`, `${e.time ? e.time + ' ' : ''}${label}`);
+      const evLead = prefs.lead.events;
+      const ld = leadDays(evLead);
+      if (evLead === '1h' && e.time) {
+        push(new Date(local(date, e.time).getTime() - 3600_000), 'In 1 Stunde', `${e.time} ${label}`);
+      } else if (ld === 0) {
+        push(local(date, e.time ?? '08:00'), 'Heute Termin', `${e.time ? e.time + ' ' : ''}${label}`);
+      } else {
+        push(local(addDays(date, -ld), '18:00'), ld === 1 ? 'Morgen' : `In ${ld} Tagen`, `${e.time ? e.time + ' ' : ''}${label}`);
+        if (e.time) push(new Date(local(date, e.time).getTime() - 3600_000), 'In 1 Stunde', `${e.time} ${label}`); // zusätzlich 1 Std. vorher
       }
     }
-    if (cats.tasks) for (const t of d.tasks) if (!t.done) push(local(date, '08:00'), t.lead ? 'Frist läuft heute ab' : 'Aufgabe fällig', `${t.title}${t.owner ? ` (${name(t.owner)})` : ''}`);
+    if (cats.tasks) for (const t of d.tasks) if (!t.done) {
+      const ld = leadDays(prefs.lead.tasks);
+      if (ld === 0) push(local(date, '08:00'), t.lead ? 'Frist läuft heute ab' : 'Aufgabe fällig', `${t.title}${t.owner ? ` (${name(t.owner)})` : ''}`);
+      else push(local(addDays(date, -ld), '18:00'), ld === 1 ? 'Morgen fällig' : `In ${ld} Tagen fällig`, `${t.title}${t.owner ? ` (${name(t.owner)})` : ''}`);
+    }
     // überfällige offene Aufgaben: bei taskRepeat jeden Tag erneut melden, bis erledigt
     if (cats.tasks && prefs.taskRepeat) for (const t of cal.items) {
       if (t.kind !== 'task' || t.done || t.start >= date) continue;
       push(local(date, '08:00'), t.lead ? 'Frist überfällig!' : 'Aufgabe überfällig!', `${t.title} – fällig seit ${fmtDate(t.start)}${t.owner ? ` (${name(t.owner)})` : ''}`);
     }
     if (cats.birthdays) for (const b of d.birthdays) {
-      push(local(addDays(date, -1), '18:00'), 'Morgen Geburtstag', `🎂 ${b.title}`);
+      const ld = leadDays(prefs.lead.birthdays);
+      if (ld > 0) push(local(addDays(date, -ld), '18:00'), ld === 1 ? 'Morgen Geburtstag' : `Geburtstag in ${ld} Tagen`, `🎂 ${b.title}`);
       push(local(date, '08:00'), 'Geburtstag', `🎂 ${b.title}`);
     }
   }
@@ -101,10 +146,11 @@ export function buildNotices(cal: Calendar, now: Date, today: string, cats: Noti
     const from = remindFrom(t.start, t.lead);
     if (from >= today && from <= end) push(local(from, '08:00'), 'Frist beachten', `${t.title}: läuft am ${fmtDate(t.start)} ab – jetzt kümmern${t.owner ? ` (${name(t.owner)})` : ''}`);
     // zusätzlich frühestens X Tage vor Ablauf melden
-    if (prefs.deadlineLeadDays > 0) {
-      const warnAt = addDays(t.start, -prefs.deadlineLeadDays);
+    const dld = leadDays(prefs.lead.deadlines);
+    if (dld > 0) {
+      const warnAt = addDays(t.start, -dld);
       if (warnAt >= today && warnAt <= end && warnAt !== from && warnAt !== t.start)
-        push(local(warnAt, '08:00'), prefs.deadlineLeadDays === 1 ? 'Frist läuft morgen ab' : `Frist läuft in ${prefs.deadlineLeadDays} Tagen ab`, `${t.title}: Ablauf ${fmtDate(t.start)}${t.owner ? ` (${name(t.owner)})` : ''}`);
+        push(local(warnAt, '08:00'), dld === 1 ? 'Frist läuft morgen ab' : `Frist läuft in ${dld} Tagen ab`, `${t.title}: Ablauf ${fmtDate(t.start)}${t.owner ? ` (${name(t.owner)})` : ''}`);
     }
   }
 
@@ -117,7 +163,7 @@ export function buildNotices(cal: Calendar, now: Date, today: string, cats: Noti
       const l = describeDay(d).filter((x) => x !== d.holiday && !x.startsWith('Aufgabe') && !x.startsWith('🎂'));
       if (l.length || d.holiday) lines.push(`${dayName(d.date)}: ${[d.holiday, ...l].filter(Boolean).join('; ')}`);
     }
-    push(local(date, '18:00'), `Wochenvorschau KW ${isoWeek(addDays(date, 1))}`, lines.join('\n') || 'Keine besonderen Termine.');
+    push(local(addDays(date, -leadDays(prefs.lead.week)), '18:00'), `Wochenvorschau KW ${isoWeek(addDays(date, 1))}`, lines.join('\n') || 'Keine besonderen Termine.');
   }
 
   // Forecast-Warnungen: zusammenhängende Tage mit ungeklärter Betreuung
@@ -126,8 +172,9 @@ export function buildNotices(cal: Calendar, now: Date, today: string, cats: Noti
   const flush = () => {
     if (!run) return;
     const body = `${fmtRange(run.start, run.end)}: ${[...run.kids].join(' & ')} (${[...run.why].join(', ')}) – Betreuung ungeklärt`;
-    push(local(addDays(run.start, -prefs.careLeadDays), '09:00'), 'Betreuung klären', body);
-    if (prefs.careLeadDays > 3) push(local(addDays(run.start, -3), '09:00'), 'Betreuung noch offen!', body);
+    const cld = leadDays(prefs.lead.care);
+    push(local(addDays(run.start, -cld), '09:00'), 'Betreuung klären', body);
+    if (cld > 3) push(local(addDays(run.start, -3), '09:00'), 'Betreuung noch offen!', body);
     run = null;
   };
   for (const date of gapDays) {
@@ -149,7 +196,7 @@ export function buildNotices(cal: Calendar, now: Date, today: string, cats: Noti
     for (const y of [ty, ty + 1]) {
       const b = budget(cal, p, y, today);
       if (b.free !== undefined && b.free < 0) {
-        push(local(addDays(today, 1), '09:00'), 'Urlaubskonto überzogen', `${PERSONS[p].name} ${y}: ${fmtDays(b.free)} Tage über dem Konto (Anspruch ${fmtDays(b.entitlement!)}).`);
+        push(local(addDays(today, Math.max(1, leadDays(prefs.lead.vacation))), '09:00'), 'Urlaubskonto überzogen', `${PERSONS[p].name} ${y}: ${fmtDays(b.free)} Tage über dem Konto (Anspruch ${fmtDays(b.entitlement!)}).`);
       }
     }
   }

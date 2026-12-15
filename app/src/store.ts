@@ -9,7 +9,7 @@ import type { PersonFilter } from './core/filter';
 import type { CalView } from './nav';
 import { ALL_LAYERS, type Layers } from './core/layers';
 import { scheduleNotifications, showNow } from './notifications';
-import { ALL_NOTICE_CATS, DEFAULT_NOTICE_PREFS, type NoticeCats, type NoticePrefs } from './core/notify';
+import { ALL_NOTICE_CATS, DEFAULT_NOTICE_PREFS, normalizeNoticePrefs, type NoticeCats, type NoticePrefs } from './core/notify';
 import { nativeConfigure, nativeMarkSeen, nativeSeen } from './native';
 import { VERB_TEXT, type Verb } from './core/describe';
 import type { WidgetStyle } from './core/widget';
@@ -87,8 +87,8 @@ if (typeof settings.filter === 'string' && settings.filter !== 'all') settings.f
 settings.widgetScale = { nothing: 1.75, standard: 1, circle: 1.75, ...(settings.widgetScale as Partial<typeof settings.widgetScale>) };
 // ältere Versionen: notifyCats ohne neue Kategorien -> Default ergänzen
 settings.notifyCats = { ...ALL_NOTICE_CATS, ...(settings.notifyCats as Partial<NoticeCats>) };
-// ältere Versionen: noticePrefs ohne neue Felder -> Default ergänzen
-settings.noticePrefs = { ...DEFAULT_NOTICE_PREFS, ...(settings.noticePrefs as Partial<NoticePrefs>) };
+// ältere Versionen: noticePrefs normalisieren (Default ergänzen, alte numerische Vorlauf-Felder übernehmen)
+settings.noticePrefs = normalizeNoticePrefs(settings.noticePrefs as Partial<NoticePrefs> & Record<string, unknown>);
 applyLook();
 const configured = () => !!settings.server && !!settings.code;
 let syncState: SyncState = { status: configured() ? 'idle' : 'off' };

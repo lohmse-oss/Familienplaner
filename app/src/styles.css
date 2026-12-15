@@ -178,7 +178,7 @@ h1, h2, h3 { margin: 0; }
 .sheet-head h2 { font-size: 17px; }
 .sheet-body { overflow: auto; padding: 4px 16px 16px; }
 .form label:not(.check):not(.ent) { display: block; font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 12px 0 5px; }
-.form input[type=text], .form input[type=url], .form input[type=password], .form input[type=date], .form input[type=time], .form textarea { width: 100%; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--bg); }
+.form input[type=text], .form input[type=url], .form input[type=password], .form input[type=date], .form input[type=time], .form textarea, .form select { width: 100%; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--fg); font: inherit; }
 .form .check { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 4px; font-size: 14px; }
 .form .check input { margin-top: 3px; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; } .row > div { flex: 1; min-width: 130px; }
