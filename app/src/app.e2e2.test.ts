@@ -302,6 +302,70 @@ describe('E2E: Robustheit, a11y, Offline, Resume, Lesezugriff', () => {
     expect(ls().find((i) => i.title === 'Milch')?.parent).toBe(drogerie.id);
   });
 
+  it('Einkauf & Checkliste: Text eines Eintrags nachträglich ändern (Stift, Langdruck, Esc)', async () => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+    vi.resetModules();
+    const { updateSettings, addShop, createList, addChecks } = await import('./store');
+    updateSettings({ me: 'sebastian', server: '', code: '', role: 'write' });
+    addShop('Milch');
+    const listId = createList('Packliste', false);
+    addChecks(listId, 'Zahnbürste');
+    const { Shop } = await import('./ui/Shop');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    render(h(Shop, { focusSignal: 0 }), root);
+    await tick(60);
+    const ls = () => JSON.parse(localStorage.getItem('fp.items') ?? '[]') as { kind: string; title?: string; deleted?: boolean; done?: boolean }[];
+    const submitForm = (f: Element) => void f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    // Stift-Knopf → Eingabefeld mit altem Text → Enter speichert
+    click(document.querySelector('.shop-row .x-btn[aria-label="Text ändern"]')!);
+    await tick(60);
+    const inp = document.querySelector('.shop-row .inline-edit input') as HTMLInputElement;
+    expect(inp, 'Eingabefeld zum Ändern fehlt').toBeTruthy();
+    expect(inp.value).toBe('Milch');
+    setInput(inp, 'Hafermilch ');
+    await tick();
+    submitForm(inp.closest('form')!);
+    await tick(40);
+    expect(ls().filter((i) => i.kind === 'shop' && !i.deleted).map((i) => i.title)).toEqual(['Hafermilch']);
+    expect(document.querySelector('.inline-edit')).toBeNull();
+    expect(document.querySelector('.shop-row')!.textContent).toContain('Hafermilch');
+
+    // Langdruck auf den Text → Bearbeiten (kein Abhaken); Esc bricht ab
+    const txt = document.querySelector('.shop-row .grow') as HTMLElement;
+    txt.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 10, clientY: 10 }));
+    await tick(560);
+    txt.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+    click(txt);
+    await tick(40);
+    const inp2 = document.querySelector('.shop-row .inline-edit input') as HTMLInputElement;
+    expect(inp2, 'Langdruck öffnet kein Eingabefeld').toBeTruthy();
+    expect(ls().find((i) => i.kind === 'shop')?.done).toBeFalsy(); // Langdruck hakt nicht ab
+    setInput(inp2, 'Verworfen');
+    inp2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await tick(40);
+    expect(ls().find((i) => i.kind === 'shop')?.title).toBe('Hafermilch');
+
+    // Checkliste: Punkt umbenennen
+    render(null, root);
+    const { Lists } = await import('./ui/Lists');
+    localStorage.setItem('fp.ui', JSON.stringify({ 'lists.open': listId }));
+    render(h(Lists, {}), root);
+    await tick(60);
+    if (!document.querySelector('.list-head')) click([...document.querySelectorAll('.more-row')].find((r) => r.textContent?.includes('Packliste'))!);
+    await tick(40);
+    click(document.querySelector('.shop-row .x-btn[aria-label="Text ändern"]')!);
+    await tick(60);
+    const inp3 = document.querySelector('.shop-row .inline-edit input') as HTMLInputElement;
+    expect(inp3.value).toBe('Zahnbürste');
+    setInput(inp3, 'Zahnbürste + Zahnpasta');
+    inp3.dispatchEvent(new FocusEvent('blur')); // Fokusverlust speichert
+    await tick(40);
+    expect(ls().find((i) => i.kind === 'check' && !i.deleted)?.title).toBe('Zahnbürste + Zahnpasta');
+  });
+
   it('Termineinladung: E-Mail-Feld im Termin-Sheet → POST /api/invite beim Speichern (und ohne Adresse kein Versand)', async () => {
     localStorage.clear();
     document.body.innerHTML = '';

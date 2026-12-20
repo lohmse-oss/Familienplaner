@@ -2,8 +2,9 @@ import type { Calendar, Coverage, DayInfo } from './calendar';
 import { addDays, ageOn, dow, fmtShort, WD } from './dates';
 import { MODE_LABEL, PARENTS, PERSONS, type Item, type Kind, type PersonId } from './types';
 import { isDormant } from './recur';
-import { dayTag, needsOwner, timeOn } from './calendar';
+import { dayTag, evText, needsOwner, timeOn } from './calendar';
 import { mealOn } from './meals';
+import { agenda, weekWindow } from './agenda';
 
 export type WidgetStyle = 'dark' | 'light' | 'glass' | 'transparent';
 
@@ -36,6 +37,13 @@ export interface WidgetData {
   taskToday: number; // davon heute fällig
   taskOverdue: number; // davon überfällig (vor heute)
   home: WidgetHomeDay[]; // heute + morgen: Inhalt der Startseite (Wer-Zeile + Einträge) – Standard-Widget (Text)
+  weekTitle: string; // „Rest der Woche“ / „Nächste Woche“ – Abschnitt im Standard-Widget
+  week: WidgetWeekDay[]; // was läuft ab übermorgen (wie die Wochenkarte der Startseite), je Tag Kopf + Punkte
+}
+export interface WidgetWeekDay {
+  date: string;
+  head: string; // „Mi 23.12.“
+  lines: WidgetHomeLine[];
 }
 export interface WidgetHomeLine {
   text: string; // fertige Zeile, z. B. "15:00 Kinderarzt · Irma (Betty)"
@@ -45,6 +53,7 @@ export interface WidgetHomeDay {
   date: string;
   head: string; // "Heute, Mo 12.07." bzw. "Morgen, Di 13.07."
   who: string; // Wer-Zeile der Startseite: "Sebastian: Homeoffice · Betty: Büro"
+  whoNote: string; // nur Abweichungen vom Büro ("Sebastian: Homeoffice"), leer = alle wie immer – Text-Widget
   cov: Coverage;
   lines: WidgetHomeLine[]; // wie die Heute/Morgen-Karten: Mahlzeit, Feiertag, Betreuung, Termine, Aufgaben, Geburtstage
 }
@@ -107,11 +116,15 @@ function homeDay(cal: Calendar, date: string, todayStr: string): WidgetHomeDay {
     const s = d.parents[p];
     return `${PERSONS[p].name}: ${WSTATUS[s.status] ?? s.status}${s.away ? ' (verreist)' : ''}`;
   }).join(' · ');
+  const whoNote = PARENTS.filter((p) => d.parents[p].status !== 'office' && d.parents[p].status !== 'free')
+    .map((p) => `${PERSONS[p].name}: ${WSTATUS[d.parents[p].status]}${d.parents[p].away ? ' (verreist)' : ''}`)
+    .join(' · ');
   const lines: WidgetHomeLine[] = [];
   const meal = mealOn(cal.items, date);
   if (meal) lines.push({ text: `Mahlzeit: ${meal.title ?? ''}` });
   if (d.holiday) lines.push({ text: d.holiday });
   for (const n of d.needs) lines.push({ text: `${PERSONS[n.child].name}: ${n.reason}`, alert: d.coverage === 'gap' });
+  for (const c of d.cover) lines.push({ text: `Betreuung durch ${c.title || 'Dritte'}` });
   const evs = [...d.events].sort((a, b) => (timeOn(a, date) ?? '').localeCompare(timeOn(b, date) ?? ''));
   for (const e of evs) {
     const t = timeOn(e, date);
@@ -120,10 +133,11 @@ function homeDay(cal: Calendar, date: string, todayStr: string): WidgetHomeDay {
     const owner = e.owner ? ` (${PERSONS[e.owner].name})` : needsOwner(e) ? ' (offen)' : '';
     lines.push({ text: `${t ?? '·'} ${e.title ?? 'Termin'}${tag ? ` · ${tag}` : ''}${persons}${owner}`, alert: !e.owner && needsOwner(e) });
   }
+  for (const i of d.info) lines.push({ text: `${evText(i, date)}${i.away ? ' (auswärts)' : ''}` });
   for (const t of d.tasks.filter((x) => !x.done)) lines.push({ text: `Aufgabe: ${t.title ?? ''}${t.owner ? ` (${PERSONS[t.owner].name})` : ''}` }); // überfällig zeigt die Zusammenfassungszeile
   for (const b of d.birthdays) lines.push({ text: `Geburtstag: ${b.title ?? ''}` });
   if (!lines.length) lines.push({ text: `${isToday ? 'Heute' : 'Morgen'} nichts Besonderes.` });
-  return { date, head, who, cov: d.coverage, lines: lines.slice(0, HOME_LINE_CAP) };
+  return { date, head, who, whoNote, cov: d.coverage, lines: lines.slice(0, HOME_LINE_CAP) };
 }
 
 /** Daten für das Homescreen-Widget (und Android Auto). Reine Funktion, damit sie testbar bleibt. */
@@ -153,5 +167,7 @@ export function buildWidgetData(cal: Calendar, today: string, now: Date, style: 
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
   const home = [homeDay(cal, today, today), homeDay(cal, addDays(today, 1), today)];
-  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, shop, taskList, taskN: tasks.length, taskToday, taskOverdue, home };
+  const win = weekWindow(today);
+  const week = agenda(cal, win.from, win.to).map((g) => ({ date: g.date, head: g.head, lines: g.lines.slice(0, HOME_LINE_CAP).map((l) => ({ text: l.text, ...(l.alert ? { alert: true } : {}) })) }));
+  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, shop, taskList, taskN: tasks.length, taskToday, taskOverdue, home, weekTitle: win.title, week };
 }

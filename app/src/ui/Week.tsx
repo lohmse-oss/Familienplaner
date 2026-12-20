@@ -38,6 +38,8 @@ function filtered(d: DayInfo, f: PersonFilter, L: Layers) {
     tasks: L.tasks ? d.tasks.filter((t) => relevant(t, f)) : [],
     birthdays: L.birthdays ? d.birthdays : [],
     warnings: d.warnings,
+    // Abweichende Anwesenheit der Eltern (Homeoffice, Urlaub, Dienstreise) – „wer ist wo?“ gehört in die Wochenübersicht
+    away: PARENTS.filter((p) => sel.includes(p) && d.parents[p].item && d.parents[p].status !== 'office' && d.parents[p].status !== 'free'),
   };
 }
 
@@ -77,7 +79,7 @@ export function Week({ weekOf, setWeekOf, openDay, edit, plan, add }: Props) {
   const openEvents = days.reduce((n, d) => n + d.events.filter((e) => needsOwner(e) && !e.owner).length, 0);
   const L = settings.layers;
   const rows = days.map((d) => ({ d, c: filtered(d, f, L) }));
-  const agenda = rows.filter(({ c }) => c.needs.length || c.cover.length || c.events.length || c.info.length || c.tasks.length || c.birthdays.length || c.warnings.length);
+  const agenda = rows.filter(({ d, c }) => d.holiday || c.away.length || c.needs.length || c.cover.length || c.events.length || c.info.length || c.tasks.length || c.birthdays.length || c.warnings.length);
 
   const pick = (p: PersonId, date: string) => {
     if (readOnly) return openDay(date);
@@ -225,7 +227,7 @@ export function Week({ weekOf, setWeekOf, openDay, edit, plan, add }: Props) {
 
           </div>
           <div>
-          <h3 class="section">Diese Woche</h3>
+          <h3 class="section">{weekStart(t) === start ? 'Diese Woche' : `KW ${isoWeek(start)}`} – was läuft</h3>
           {agenda.length === 0 && <div class="empty"><Ic n="check" size={22} /><br />Keine Termine oder Betreuungsthemen{f !== 'all' ? ` für ${f.map((p) => PERSONS[p].name).join(', ')}` : ''} in dieser Woche.</div>}
           {agenda.map(({ d, c }) => <AgendaDay key={d.date} d={d} c={c} today={t} openDay={openDay} edit={edit} />)}
           </div>
@@ -270,7 +272,7 @@ function MxRow({ label, color, children }: { label: string; color: string; child
 function AgendaDay({ d, c, today: t, openDay, edit }: { d: DayInfo; c: ReturnType<typeof filtered>; today: string; openDay: (d: string) => void; edit: (it: Item) => void }) {
   const needLine = c.needs.length && !d.cover.length;
   return (
-    <section class={`ag ${d.date === t ? 'is-today' : ''}`}>
+    <section class={`ag ${d.date === t ? 'is-today' : ''} ${d.date < t ? 'is-past' : ''}`}>
       <header class="ag-head" onClick={() => openDay(d.date)}>
         <b>{WD[dow(d.date)]} {fmtShort(d.date)}</b>
         {d.holiday && <span class="badge badge-holiday">{d.holiday}</span>}
@@ -278,6 +280,14 @@ function AgendaDay({ d, c, today: t, openDay, edit }: { d: DayInfo; c: ReturnTyp
         <span class="grow" />
         <Pill coverage={d.coverage} />
       </header>
+      {c.away.length > 0 && (
+        <div class="ag-line ag-who">
+          {c.away.map((p) => {
+            const s = d.parents[p];
+            return <span key={p} class="who" style={{ borderColor: PERSONS[p].color }} onClick={() => s.item && edit(s.item)}><StatusIc s={s.status} size={14} /> {PERSONS[p].name}: {STATUS_LABEL[s.status]}{s.item?.title ? ` (${s.item.title})` : ''}</span>;
+          })}
+        </div>
+      )}
       {needLine ? (
         <div class={`ag-line ${d.coverage === 'gap' ? 'need' : ''}`}>
           {c.needs.map((n) => <span key={n.child + n.reason}><Dot p={n.child} />{PERSONS[n.child].name}: {n.reason} </span>)}

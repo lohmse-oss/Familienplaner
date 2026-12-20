@@ -367,6 +367,12 @@ export function addShop(title: string, parent?: string): boolean {
   saveItem({ id: newId(), kind: 'shop', title: t, parent, persons: [], start: nowIso(), end: nowIso(), ts: Date.now() });
   return true;
 }
+/** Text eines Artikels ändern (z. B. „Milch“ → „Milch 3,5 %“). */
+export function renameShop(id: string, title: string) {
+  const cur = items.find((i) => i.id === id);
+  const t = title.trim();
+  if (cur && t && t !== cur.title) saveItem({ ...cur, title: t });
+}
 export function toggleShop(id: string) {
   const cur = items.find((i) => i.id === id);
   if (cur) saveItem({ ...cur, done: !cur.done });

@@ -9,6 +9,7 @@ import { relevant } from './filter';
 import { search, parseDateQuery } from './search';
 import { parseLink } from '../links';
 import { buildWidgetData } from './widget';
+import { agenda, weekWindow } from './agenda';
 import { overview } from './overview';
 import { isDormant, isDueSoon, nextDue, remindFrom } from './recur';
 import { bridgeTips, bridgeYear } from './tips';
@@ -662,6 +663,46 @@ describe('Widget-Daten', () => {
     const w2 = buildWidgetData(buildCalendar([], data), '2027-07-17', new Date(2027, 6, 17, 9, 0));
     expect(w2.home[0].lines).toEqual([{ text: 'Heute nichts Besonderes.' }]);
     expect(w2.home[1].lines).toEqual([{ text: 'Morgen nichts Besonderes.' }]);
+  });
+});
+
+describe('Wochenkarte „Was läuft“ (Startseite + Text-Widget)', () => {
+  it('Fenster: ab übermorgen bis Sonntag, Fr/Sa bis Ende nächster Woche', () => {
+    expect(weekWindow('2027-07-12')).toEqual({ from: '2027-07-14', to: '2027-07-18', title: 'Rest der Woche' }); // Mo
+    expect(weekWindow('2027-07-15')).toEqual({ from: '2027-07-17', to: '2027-07-18', title: 'Rest der Woche' }); // Do
+    expect(weekWindow('2027-07-16')).toEqual({ from: '2027-07-18', to: '2027-07-25', title: 'Sonntag & nächste Woche' }); // Fr
+    expect(weekWindow('2027-07-17')).toEqual({ from: '2027-07-19', to: '2027-07-25', title: 'Nächste Woche' }); // Sa
+    expect(weekWindow('2027-07-18')).toEqual({ from: '2027-07-20', to: '2027-07-25', title: 'Nächste Woche' }); // So: Di–So (Mo = Morgen-Karte)
+  });
+
+  it('Mehrtägiges einmal mit „bis“, Termine/Events je Tag, Alarm bei offenem Termin', () => {
+    const cal = buildCalendar(
+      [
+        item({ id: 'u', kind: 'presence', mode: 'vacation', persons: ['betty'], title: 'Ostsee', start: '2027-03-15', end: '2027-03-19' }),
+        item({ id: 'k', kind: 'event', sub: 'arzt', title: 'Kinderarzt', time: '15:30', persons: ['irma'], start: '2027-03-16' }),
+        item({ id: 'f', kind: 'info', title: 'Festival', time: '18:00', persons: ['ida'], start: '2027-03-17', end: '2027-03-18' }),
+        item({ id: 'a', kind: 'task', title: 'Steuer', owner: 'sebastian', start: '2027-03-18' }),
+      ],
+      data,
+    );
+    const g = agenda(cal, '2027-03-15', '2027-03-21');
+    const all = g.flatMap((d) => d.lines.map((l) => `${d.head} ${l.text}`));
+    expect(all.filter((l) => l.includes('Ostsee'))).toEqual(['Mo 15.03. Betty: Urlaub (Ostsee) · bis Fr 19.03.']);
+    expect(all).toContain('Di 16.03. 15:30 Kinderarzt (Irma) · wer kümmert sich?');
+    expect(g.find((d) => d.date === '2027-03-16')!.lines.find((l) => l.text.includes('Kinderarzt'))!.alert).toBe(true);
+    expect(all).toContain('Mi 17.03. 18:00 Festival (Tag 1/2) (Ida)');
+    expect(all).toContain('Do 18.03. 18:00 Festival (Tag 2/2) (Ida)');
+    expect(all).toContain('Do 18.03. Aufgabe: Steuer → Sebastian');
+    // schon laufender Urlaub: „noch bis“
+    const g2 = agenda(cal, '2027-03-17', '2027-03-21');
+    expect(g2[0].lines[0].text).toBe('Betty: Urlaub (Ostsee) · noch bis Fr 19.03.');
+  });
+
+  it('Widget bekommt die Wochenkarte mit Titel', () => {
+    const cal = buildCalendar([item({ kind: 'event', sub: 'sport', title: 'Turnen', owner: 'betty', persons: ['ida'], time: '16:00', start: '2027-03-17' })], data);
+    const w = buildWidgetData(cal, '2027-03-15', new Date(2027, 2, 15, 8, 0));
+    expect(w.weekTitle).toBe('Rest der Woche');
+    expect(w.week).toEqual([{ date: '2027-03-17', head: 'Mi 17.03.', lines: [{ text: '16:00 Turnen (Ida) → Betty' }] }]);
   });
 });
 

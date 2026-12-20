@@ -8,18 +8,22 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
-import android.text.TextUtils;
+import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
-import java.util.ArrayList;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
  * Homescreen-Widget im Standard-Android-Stil (textbasiert): moderne Kachel mit Icons – Titel mit App-Icon,
- * heutiger Tag (Einträge + Ampel), darunter der Inhalt der Startseite (Heute/Morgen: Wer-Zeile und
- * Eintragszeilen wie in der App), ganz unten Einkauf und Aufgaben mit Icon und Zahl.
+ * heutiger Tag (Einträge + Ampel), darunter gegliedert: Heute/Morgen (fetter Kopf, Wer-Zeile, Einträge als
+ * Aufzählung) und „Rest der Woche“ (je Tag ein Kopf mit Unterpunkten), ganz unten Einkauf und Aufgaben.
  * Die Zahl der Textzeilen richtet sich nach der Widget-Höhe (onAppWidgetOptionsChanged).
  * Nutzt dieselben Daten wie das Nothing-Widget (SharedPreferences). Antippen öffnet die App.
  * Nur RemoteViews-erlaubte Views (LinearLayout/TextView/ImageView) – sonst "Widget kann nicht geladen werden".
@@ -43,7 +47,11 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
         AppWidgetManager manager = AppWidgetManager.getInstance(ctx);
         int[] ids = manager.getAppWidgetIds(new ComponentName(ctx, FamilyWidgetStandardProvider.class));
         if (ids == null) return;
-        for (int id : ids) manager.updateAppWidget(id, build(ctx, 0));
+        for (int id : ids) {
+            // echte Höhe mitgeben – sonst fällt das Widget nach jedem Datenupdate auf wenige Zeilen zurück
+            Bundle opts = manager.getAppWidgetOptions(id);
+            manager.updateAppWidget(id, build(ctx, opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) : 0));
+        }
     }
 
     static RemoteViews build(Context ctx, int heightDp) {
@@ -140,30 +148,12 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
             v.setInt(R.id.widget_ic_tasks, "setColorFilter", accent);
         }
 
-        // Inhalt der Startseite: Heute/Morgen als "Kopf · Wer-Zeile" + Eintragszeilen, Zeilenanzahl nach Widget-Höhe
-        String homeText = "";
-        if (root != null) {
-            JSONArray home = root.optJSONArray("home");
-            if (home != null) {
-                ArrayList<String> all = new ArrayList<>();
-                for (int i = 0; i < home.length(); i++) {
-                    JSONObject hd = home.optJSONObject(i);
-                    if (hd == null) continue;
-                    all.add(hd.optString("head", "") + " – " + hd.optString("who", ""));
-                    JSONArray ls = hd.optJSONArray("lines");
-                    if (ls != null) {
-                        for (int j = 0; j < ls.length(); j++) {
-                            JSONObject ln = ls.optJSONObject(j);
-                            if (ln != null) all.add("  " + ln.optString("text", ""));
-                        }
-                    }
-                }
-                // Platz: Kopfzeile + Heute-Zeile + untere Reihe ≈ 96 dp, jede Textzeile ≈ 18 dp * scale
-                int maxLines = heightDp > 0 ? Math.max(3, Math.min(12, (int) ((heightDp - 96) / (18.0 * scale)))) : 6;
-                homeText = TextUtils.join("\n", all.subList(0, Math.min(maxLines, all.size())));
-            }
-        }
-        if (homeText.isEmpty()) {
+        // Inhalt der Startseite als gegliederte Liste: Abschnitts-Köpfe fett, Wer-Zeile gedimmt, Einträge als Aufzählung,
+        // danach „Rest der Woche“ je Tag mit Unterpunkten. Zeilenanzahl nach Widget-Höhe.
+        // Platz: Kopfzeile + Heute-Zeile + untere Reihe ≈ 96 dp, jede Textzeile ≈ 19 dp * scale
+        int maxLines = heightDp > 0 ? Math.max(3, Math.min(40, (int) ((heightDp - 96) / (19.0 * scale)))) : 8;
+        CharSequence homeText = root != null ? structured(root, maxLines, ink, dim, accent) : "";
+        if (homeText.length() == 0) {
             v.setViewVisibility(R.id.widget_home, View.GONE);
         } else {
             v.setViewVisibility(R.id.widget_home, View.VISIBLE);
@@ -174,5 +164,86 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
         PendingIntent pi = PendingIntent.getActivity(ctx, 0, new Intent(ctx, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         v.setOnClickPendingIntent(R.id.widget_root_std, pi);
         return v;
+    }
+
+    /** Eine Zeile mit Stil; Zeilen werden mit Umbruch getrennt. */
+    private static final class Out {
+        final SpannableStringBuilder sb = new SpannableStringBuilder();
+        final int max;
+        int lines = 0;
+        boolean cut = false;
+
+        Out(int max) {
+            this.max = max;
+        }
+
+        boolean full() {
+            return lines >= max;
+        }
+
+        /** Kopfzeile nur, wenn danach noch mindestens ein Punkt passt – sonst „… mehr“. */
+        void head(String text, int color, float size) {
+            if (lines + 2 > max) cut = true;
+            else add(text, color, true, size);
+        }
+
+        void add(String text, int color, boolean bold, float size) {
+            if (full()) {
+                cut = true;
+                return;
+            }
+            if (sb.length() > 0) sb.append('\n');
+            int start = sb.length();
+            sb.append(text);
+            int end = sb.length();
+            sb.setSpan(new ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (bold) sb.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (size != 1f) sb.setSpan(new RelativeSizeSpan(size), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            lines++;
+        }
+    }
+
+    /** Heute/Morgen (Kopf, Wer-Zeile, Punkte) + Rest der Woche (Tag, Punkte) als gestylter Text. */
+    static CharSequence structured(JSONObject root, int maxLines, int ink, int dim, int accent) {
+        Out o = new Out(Math.max(1, maxLines - 1)); // eine Zeile Reserve für „… mehr in der App“
+        JSONArray home = root.optJSONArray("home");
+        if (home != null) {
+            for (int i = 0; i < home.length(); i++) {
+                JSONObject hd = home.optJSONObject(i);
+                if (hd == null) continue;
+                o.head(hd.optString("head", ""), ink, 1.05f);
+                if (o.cut) break;
+                String who = hd.has("whoNote") ? hd.optString("whoNote", "") : hd.optString("who", ""); // nur Abweichungen vom Büro
+                if (!who.isEmpty()) o.add(who, dim, false, 0.9f);
+                bullets(o, hd.optJSONArray("lines"), ink, dim, accent);
+            }
+        }
+        JSONArray week = root.optJSONArray("week");
+        if (week != null && week.length() > 0) {
+            if (!o.cut) o.head(root.optString("weekTitle", "Diese Woche"), ink, 1.05f);
+            for (int i = 0; i < week.length() && !o.cut; i++) {
+                JSONObject wd = week.optJSONObject(i);
+                if (wd == null) continue;
+                o.head(wd.optString("head", ""), dim, 0.95f);
+                if (o.cut) break;
+                bullets(o, wd.optJSONArray("lines"), ink, dim, accent);
+            }
+        }
+        if (o.cut) {
+            o.lines--; // Reserve-Zeile freigeben
+            o.add("… mehr in der App", dim, false, 0.9f);
+        }
+        return o.sb;
+    }
+
+    private static void bullets(Out o, JSONArray ls, int ink, int dim, int accent) {
+        if (ls == null) return;
+        for (int j = 0; j < ls.length(); j++) {
+            JSONObject ln = ls.optJSONObject(j);
+            if (ln == null) continue;
+            String t = ln.optString("text", "");
+            boolean quiet = t.endsWith("nichts Besonderes.");
+            o.add((quiet ? "   " : "  •  ") + t, ln.optBoolean("alert", false) ? accent : quiet ? dim : ink, false, 1f);
+        }
     }
 }
