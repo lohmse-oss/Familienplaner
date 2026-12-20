@@ -3,7 +3,7 @@ import { PERSONS, type Item } from '../core/types';
 import { haptic } from '../haptics';
 import { useUiState } from '../resume';
 import { addChecks, batch, createList, deleteList, resetList, saveItem, useStore } from '../store';
-import { sheetStack } from './common';
+import { EditableText, sheetStack } from './common';
 import { Ic } from './icons';
 
 const STARTER: { title: string; entries: string[] }[] = [
@@ -119,6 +119,7 @@ function ListDetail({ list, entries, close, open }: { list: Item; entries: Item[
   const [text, setText] = useUiState(`lists.add.${list.id}`, '');
   const [title, setTitle] = useState(list.title ?? '');
   const [note, setNote] = useState('');
+  const [editId, setEditId] = useState<string | null>(null); // Punkt, dessen Text gerade geändert wird
   const tpl = !!list.template;
   const done = entries.filter((e) => e.done).length;
 
@@ -175,9 +176,17 @@ function ListDetail({ list, entries, close, open }: { list: Item; entries: Item[
         {entries.map((c) => (
           <div key={c.id} class={`shop-row ${c.done && !tpl ? 'done' : ''}`}>
             {tpl ? <i class="dot list-dot" /> : <button class="check-btn" disabled={readOnly} onClick={() => toggle(c)} aria-label={c.done ? 'wieder offen' : 'abhaken'}>{c.done && <Ic n="check" size={16} sw={3} />}</button>}
-            <span class="grow" onClick={() => toggle(c)}>{c.title}</span>
-            {!tpl && c.done && c.by && c.by !== settings.me && <i class="dot" style={{ background: PERSONS[c.by].color }} title={`abgehakt von ${PERSONS[c.by].name}`} />}
-            {!readOnly && <button class="x-btn" onClick={() => saveItem({ ...c, deleted: true })} aria-label="entfernen"><Ic n="x" size={16} /></button>}
+            <EditableText
+              text={c.title ?? ''}
+              disabled={readOnly}
+              editing={editId === c.id}
+              setEditing={(on) => setEditId(on ? c.id : null)}
+              onTap={() => (tpl && !readOnly ? setEditId(c.id) : toggle(c))} // Vorlage: Antippen = Text ändern
+              onSave={(t) => saveItem({ ...c, title: t })}
+            />
+            {editId !== c.id && !tpl && c.done && c.by && c.by !== settings.me && <i class="dot" style={{ background: PERSONS[c.by].color }} title={`abgehakt von ${PERSONS[c.by].name}`} />}
+            {!readOnly && editId !== c.id && <button class="x-btn" onClick={() => setEditId(c.id)} aria-label="Text ändern" title="Text ändern"><Ic n="edit" size={16} /></button>}
+            {!readOnly && editId !== c.id && <button class="x-btn" onClick={() => saveItem({ ...c, deleted: true })} aria-label="entfernen"><Ic n="x" size={16} /></button>}
           </div>
         ))}
       </section>

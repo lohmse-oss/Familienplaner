@@ -1,16 +1,17 @@
 import { addDays, diff, dow, fmt, fmtShort, range, today, WD, WD_LONG } from '../core/dates';
-import { dayTag, evText, isMultiDay, needsOwner, timeOn, type DayInfo } from '../core/calendar';
+import { dayTag, evText, needsOwner, timeOn, type DayInfo } from '../core/calendar';
+import { agenda, weekWindow } from '../core/agenda';
 import { nextGap } from '../core/gaps';
-import { PARENTS, PERSONS, type Item, type PersonId } from '../core/types';
+import { ownersOf, PARENTS, PERSONS, type Item, type PersonId } from '../core/types';
 import { isDueSoon } from '../core/recur';
 import { mealOn } from '../core/meals';
 import { Fragment } from 'preact';
 import { useRef, useState } from 'preact/hooks';
 import type { CalView, Tab } from '../nav';
-import { answerAsk, useStore } from '../store';
+import { answerAsk, ignoreCare, useStore } from '../store';
 import { describeChange, verbOf } from '../core/describe';
-import { Dot, PersonTag, Pill, Sheet, STATUS_LABEL, TaskCheck } from './common';
-import { Ic, StatusIc, type IconName } from './icons';
+import { Dot, OwnerTags, Pill, Sheet, STATUS_LABEL, TaskCheck } from './common';
+import { Ic, StatusIc } from './icons';
 
 const ago = (ms: number) => {
   const m = Math.round((Date.now() - ms) / 60000);
@@ -30,7 +31,10 @@ const seenAsks = (): string[] => {
   }
 };
 
-/** Einträge eines Tages (Mahlzeit, Feiertag, Betreuungsbedarf, Termine, Aufgaben, Geburtstage) – für Heute- und Morgen-Karte. */
+/** Steht an dem Tag etwas an? (sonst „nichts Besonderes“) */
+const busy = (d: DayInfo) => !!(d.holiday || d.needs.length || d.cover.length || d.events.length || d.info.length || d.tasks.some((x) => !x.done) || d.birthdays.length || d.warnings.length);
+
+/** Wer ist wo? (Büro, Homeoffice, Urlaub, Dienstreise) – für Heute- und Morgen-Karte. */
 function WhoRow({ d }: { d: DayInfo }) {
   return (
     <div class="who-row">
@@ -43,6 +47,7 @@ function WhoRow({ d }: { d: DayInfo }) {
   );
 }
 
+/** Einträge eines Tages (Mahlzeit, Feiertag, Betreuung, Termine, Events, Aufgaben, Geburtstage, Warnungen) – für Heute- und Morgen-Karte. */
 function DayLines({ d, date, items, go }: { d: DayInfo; date: string; items: Item[]; go: (t: Tab) => void }) {
   const meal = mealOn(items, date);
   return (
@@ -58,11 +63,14 @@ function DayLines({ d, date, items, go }: { d: DayInfo; date: string; items: Ite
         <div key={e.id} class="line">
           <span class="time">{timeOn(e, date) ?? '·'}</span>
           <span class="grow">{e.title}{dayTag(e, date) && <small class="muted"> · {dayTag(e, date)}</small>}</span>
-          {e.owner ? <PersonTag p={e.owner} /> : needsOwner(e) ? <span class="open">offen</span> : null}
+          {e.owner ? <OwnerTags it={e} /> : needsOwner(e) ? <span class="open">offen</span> : null}
         </div>
       ))}
+      {d.cover.map((c) => <div key={c.id} class="line cover"><Ic n="hand" size={16} /> Betreuung durch {c.title || 'Dritte'}</div>)}
+      {d.info.map((i) => <div key={i.id} class="line info"><Ic n={i.away ? 'luggage' : 'ticket'} size={16} /> {evText(i, date)}{i.away && <small class="muted"> · auswärts</small>}</div>)}
       {d.tasks.filter((x) => !x.done).map((x) => <div key={x.id} class="line"><TaskCheck t={x} /><Ic n="tasks" size={16} /> {x.title}</div>)}
       {d.birthdays.map((b) => <div key={b.id} class="line"><Ic n="cake" size={16} /> {b.title}</div>)}
+      {d.warnings.map((w) => <div key={w} class="line warn"><Ic n="warn" size={16} /> {w}</div>)}
     </>
   );
 }
@@ -95,29 +103,11 @@ export function Home({ go, goView, openDay, edit }: { go: (t: Tab) => void; goVi
   const d = cal.day(t);
   const tm = cal.day(addDays(t, 1));
   const gap = nextGap(cal, t, 90);
-  const sunday = dow(t) === 6;
 
-  // Termine/Aufgaben/Geburtstage der nächsten 7 Tage (ohne heute)
+  // „Was läuft“: Rest der Woche ab übermorgen (Fr/Sa: bis Ende nächster Woche) – je Tag eine Liste, Mehrtägiges einmal mit „bis …“
   const L = settings.layers;
-  const soonAll = [...range(addDays(t, 1), addDays(t, 7))]
-    .flatMap((date) => {
-      const dd = cal.day(date);
-      return [
-        ...(L.events ? dd.events.filter((e) => !isMultiDay(e) || date === e.start || date === addDays(t, 1)).map((e) => ({ date, key: e.id, icon: 'addcal' as IconName, text: evText(e, date) + (e.persons.length ? ` (${e.persons.map((pp) => PERSONS[pp].name).join(', ')})` : ''), e })) : []),
-        ...(L.events ? dd.info.map((i) => ({ date, key: i.id, icon: 'ticket' as IconName, text: evText(i, date) + (i.persons.length ? ` (${i.persons.map((pp) => PERSONS[pp].name).join(', ')})` : ''), e: i })) : []),
-        ...(L.tasks ? dd.tasks.filter((x) => !x.done).map((x) => ({ date, key: x.id, icon: 'tasks' as IconName, text: `Aufgabe fällig: ${x.title}`, e: x })) : []),
-        ...(L.birthdays ? dd.birthdays.map((b) => ({ date, key: b.id, icon: 'cake' as IconName, text: `Geburtstag: ${b.title}`, e: b })) : []),
-      ];
-    });
-  // Briefing als Fließtext: alle 7 Tage, dazu Anwesenheit/Abwesenheit (Homeoffice, Dienstreise, Urlaub)
-  const briefDays = [...range(addDays(t, 1), addDays(t, 7))]
-    .map((date) => {
-      const dd = cal.day(date);
-      const sts = PARENTS.filter((p) => ['homeoffice', 'trip', 'vacation'].includes(dd.parents[p].status))
-        .map((p) => ({ date, key: `st:${p}`, icon: 'today' as IconName, text: `${PERSONS[p].name}: ${STATUS_LABEL[dd.parents[p].status]}${dd.parents[p].away ? ' (verreist)' : ''}`, e: (dd.parents[p].item ?? { kind: 'presence' }) as Item }));
-      return { date, list: [...sts, ...soonAll.filter((x) => x.date === date)] };
-    })
-    .filter((g) => g.list.length > 0);
+  const win = weekWindow(t);
+  const week = agenda(cal, win.from, win.to, L);
   const overdue = items.filter((i) => i.kind === 'task' && !i.deleted && !i.done && i.start < t).length;
   const unowned = [...range(t, addDays(t, 14))].reduce((n, date) => n + cal.day(date).events.filter((e) => needsOwner(e) && !e.owner).length, 0);
 
@@ -180,16 +170,36 @@ export function Home({ go, goView, openDay, edit }: { go: (t: Tab) => void; goVi
         <header class="card-head"><strong>Heute</strong><Pill coverage={d.coverage} /></header>
         <WhoRow d={d} />
         <DayLines d={d} date={t} items={items} go={go} />
-        {!d.holiday && !d.needs.length && !d.events.length && !d.birthdays.length && <div class="line muted">Heute nichts Besonderes.</div>}
+        {!busy(d) && <div class="line muted">Heute nichts Besonderes.</div>}
       </section>
 
       <section class="card today-card" onClick={() => openDay(addDays(t, 1))}>
         <header class="card-head"><strong>Morgen</strong><span class="muted small">{WD[dow(addDays(t, 1))]}, {fmtShort(addDays(t, 1))}</span><Pill coverage={tm.coverage} /></header>
         <WhoRow d={tm} />
         <DayLines d={tm} date={addDays(t, 1)} items={items} go={go} />
-        {!tm.holiday && !tm.needs.length && !tm.events.length && !tm.birthdays.length && <div class="line muted">Morgen nichts Besonderes.</div>}
+        {!busy(tm) && <div class="line muted">Morgen nichts Besonderes.</div>}
       </section>
 
+      <section class="card week-card">
+        <header class="card-head"><strong><Ic n="week" size={15} /> {win.title}</strong><span class="muted small">{WD[dow(win.from)]} {fmtShort(win.from)} – {WD[dow(win.to)]} {fmtShort(win.to)}</span></header>
+        {week.length === 0 ? (
+          <div class="line muted">Bis {WD_LONG[dow(win.to)]} steht nichts weiter an.</div>
+        ) : (
+          week.map((g) => (
+            <div key={g.date} class={`wk-day ${dow(g.date) >= 5 ? 'we' : ''}`}>
+              <button class="link wk-head" onClick={() => openDay(g.date)}>{g.head}</button>
+              <ul class="wk-lines">
+                {g.lines.map((l) => (
+                  <li key={l.key} class={`wk-line ${l.alert ? 'need' : ''}`} onClick={() => (l.item && !readOnly ? edit(l.item) : openDay(g.date))}>
+                    {l.item?.kind === 'task' ? <TaskCheck t={l.item} /> : <Ic n={l.icon} size={15} />}
+                    <span class="grow">{l.text}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
+        )}
+      </section>
       <section class="card">
         <header class="card-head"><strong>Demnächst</strong>{overdue > 0 && <span class="pill pill-gap">{overdue} Aufgabe{overdue === 1 ? '' : 'n'} überfällig</span>}</header>
         {(() => {
@@ -204,8 +214,8 @@ export function Home({ go, goView, openDay, edit }: { go: (t: Tab) => void; goVi
                   {days.map((d) => {
                     const dd = cal.day(d);
                     // Familien-Einträge (ohne Zuständigen/Personen) zählen für beide Eltern
-                    const evs = L.events ? dd.events.filter((e) => e.owner === p || e.persons.includes(p) || (!e.owner && e.persons.length === 0)).length : 0;
-                    const tks = L.tasks ? dd.tasks.filter((x) => !x.done && (x.owner === p || !x.owner)).length : 0;
+                    const evs = L.events ? dd.events.filter((e) => ownersOf(e).includes(p) || e.persons.includes(p) || (!e.owner && e.persons.length === 0)).length : 0;
+                    const tks = L.tasks ? dd.tasks.filter((x) => !x.done && (ownersOf(x).includes(p) || !x.owner)).length : 0;
                     const inf = L.events ? dd.info.filter((i) => i.persons.includes(p) || i.persons.length === 0).length : 0;
                     return (
                       <button key={d} class="cell" title={`${PERSONS[p].name}, ${WD_LONG[dow(d)]}, ${fmt(d)} – 4 Segmente wie das App-Icon`} onClick={() => openDay(d)}>
@@ -231,36 +241,15 @@ export function Home({ go, goView, openDay, edit }: { go: (t: Tab) => void; goVi
           );
         })()}
       </section>
-      {sunday && (
-        <section class="card">
-          <header class="card-head"><strong><Ic n="week" size={15} /> Briefing: Woche ab {WD[dow(addDays(t, 1))]}, {fmtShort(addDays(t, 1))}</strong></header>
-          {briefDays.length === 0 ? (
-            <div class="line muted">Nächste Woche steht noch nichts an.</div>
-          ) : (
-            <div class="brief-days">
-              {briefDays.map(({ date, list }) => (
-                <div key={date} class="brief-day">
-                  <button class="link bf-day" onClick={() => openDay(date)}>{WD[dow(date)]} {fmtShort(date)}:</button>{' '}
-                  {list.map((x, i) => (
-                    <Fragment key={x.key}>
-                      {i > 0 && ', '}
-                      {x.e.kind === 'task' && <TaskCheck t={x.e} />}
-                      {x.text}
-                    </Fragment>
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
       </div>
 
       {pop === 'attn' && (
         <Sheet title="Achtung" onClose={() => setPop(null)}>
           {gap && (
             <div class="line link-row need" onClick={() => { setPop(null); goView('vacation'); }}>
-              <span class="grow"><i class="lamp lamp-gap" /> Betreuung offen {fmtShort(gap.start)}–{fmtShort(gap.end)}: {gap.who} ({gap.why})</span><Ic n="right" size={16} />
+              <span class="grow"><i class="lamp lamp-gap" /> Betreuung offen {fmtShort(gap.start)}–{fmtShort(gap.end)}: {gap.who} ({gap.why})</span>
+              {!readOnly && <button class="btn small" onClick={(e) => { e.stopPropagation(); ignoreCare(gap.children, gap.start, gap.end); setPop(null); }} title="Keine Betreuung nötig – nicht mehr als offen anzeigen">Ignorieren</button>}
+              <Ic n="right" size={16} />
             </div>
           )}
           {fristen.map((f) => (

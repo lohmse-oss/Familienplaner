@@ -302,6 +302,186 @@ describe('E2E: Robustheit, a11y, Offline, Resume, Lesezugriff', () => {
     expect(ls().find((i) => i.title === 'Milch')?.parent).toBe(drogerie.id);
   });
 
+  it('Einkauf & Checkliste: Text eines Eintrags nachträglich ändern (Stift, Langdruck, Esc)', async () => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+    vi.resetModules();
+    const { updateSettings, addShop, createList, addChecks } = await import('./store');
+    updateSettings({ me: 'sebastian', server: '', code: '', role: 'write' });
+    addShop('Milch');
+    const listId = createList('Packliste', false);
+    addChecks(listId, 'Zahnbürste');
+    const { Shop } = await import('./ui/Shop');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    render(h(Shop, { focusSignal: 0 }), root);
+    await tick(60);
+    const ls = () => JSON.parse(localStorage.getItem('fp.items') ?? '[]') as { kind: string; title?: string; deleted?: boolean; done?: boolean }[];
+    const submitForm = (f: Element) => void f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    // Stift-Knopf → Eingabefeld mit altem Text → Enter speichert
+    click(document.querySelector('.shop-row .x-btn[aria-label="Text ändern"]')!);
+    await tick(60);
+    const inp = document.querySelector('.shop-row .inline-edit input') as HTMLInputElement;
+    expect(inp, 'Eingabefeld zum Ändern fehlt').toBeTruthy();
+    expect(inp.value).toBe('Milch');
+    setInput(inp, 'Hafermilch ');
+    await tick();
+    submitForm(inp.closest('form')!);
+    await tick(40);
+    expect(ls().filter((i) => i.kind === 'shop' && !i.deleted).map((i) => i.title)).toEqual(['Hafermilch']);
+    expect(document.querySelector('.inline-edit')).toBeNull();
+    expect(document.querySelector('.shop-row')!.textContent).toContain('Hafermilch');
+
+    // Langdruck auf den Text → Bearbeiten (kein Abhaken); Esc bricht ab
+    const txt = document.querySelector('.shop-row .grow') as HTMLElement;
+    txt.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 10, clientY: 10 }));
+    await tick(560);
+    txt.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+    click(txt);
+    await tick(40);
+    const inp2 = document.querySelector('.shop-row .inline-edit input') as HTMLInputElement;
+    expect(inp2, 'Langdruck öffnet kein Eingabefeld').toBeTruthy();
+    expect(ls().find((i) => i.kind === 'shop')?.done).toBeFalsy(); // Langdruck hakt nicht ab
+    setInput(inp2, 'Verworfen');
+    inp2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await tick(40);
+    expect(ls().find((i) => i.kind === 'shop')?.title).toBe('Hafermilch');
+
+    // Checkliste: Punkt umbenennen
+    render(null, root);
+    const { Lists } = await import('./ui/Lists');
+    localStorage.setItem('fp.ui', JSON.stringify({ 'lists.open': listId }));
+    render(h(Lists, {}), root);
+    await tick(60);
+    if (!document.querySelector('.list-head')) click([...document.querySelectorAll('.more-row')].find((r) => r.textContent?.includes('Packliste'))!);
+    await tick(40);
+    click(document.querySelector('.shop-row .x-btn[aria-label="Text ändern"]')!);
+    await tick(60);
+    const inp3 = document.querySelector('.shop-row .inline-edit input') as HTMLInputElement;
+    expect(inp3.value).toBe('Zahnbürste');
+    setInput(inp3, 'Zahnbürste + Zahnpasta');
+    inp3.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); // Fokusverlust speichert
+    await tick(40);
+    expect(ls().find((i) => i.kind === 'check' && !i.deleted)?.title).toBe('Zahnbürste + Zahnpasta');
+  });
+
+  it('Einkauf: Mengen erkennen, nach Gängen gruppieren, Gang umstellen (wird gemerkt)', async () => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+    vi.resetModules();
+    const { updateSettings, addShop } = await import('./store');
+    updateSettings({ me: 'sebastian', server: '', code: '', role: 'write' });
+    const { Shop } = await import('./ui/Shop');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    render(h(Shop, { focusSignal: 0 }), root);
+    await tick(60);
+    const f = document.querySelector('.shop-add') as HTMLFormElement;
+    setInput(f.querySelector('input') as HTMLInputElement, '2 Milch, Klopapier, 1 kg Bananen');
+    await tick();
+    f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await tick(40);
+    const ls = () => JSON.parse(localStorage.getItem('fp.items') ?? '[]') as { kind: string; title?: string; qty?: string; shopCat?: string; deleted?: boolean; done?: boolean }[];
+    expect(ls().find((i) => i.title === 'Milch')?.qty).toBe('2×');
+    expect([...document.querySelectorAll('.shop-cat')].map((c) => c.textContent)).toEqual(['Obst & Gemüse', 'Kühlregal', 'Drogerie']);
+    expect(document.querySelector('.shop-group .qty')?.textContent).toBe('1 kg');
+    // gleiche Ware mit neuer Menge → Menge aktualisiert statt Duplikat
+    expect(addShop('Milch 3x')).toBe(true);
+    expect(ls().filter((i) => i.kind === 'shop' && i.title === 'Milch').map((i) => i.qty)).toEqual(['3×']);
+    await tick(30);
+    // Sortierung umschalten
+    click([...document.querySelectorAll('.shop-sort .chip')].find((c) => c.textContent === 'Neueste zuerst')!);
+    await tick(30);
+    expect(document.querySelectorAll('.shop-cat').length).toBe(0);
+    click([...document.querySelectorAll('.shop-sort .chip')].find((c) => c.textContent === 'Nach Gängen')!);
+    await tick(30);
+    // Gang beim Bearbeiten ändern → bleibt für künftige Einträge gemerkt
+    const row = [...document.querySelectorAll('.shop-row')].find((r) => r.textContent?.includes('Klopapier'))!;
+    click(row.querySelector('.x-btn[aria-label="Text ändern"]')!);
+    await tick(40);
+    const sel = document.querySelector('.inline-edit select') as HTMLSelectElement;
+    sel.value = 'haushalt';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    await tick(30);
+    expect(ls().find((i) => i.title === 'Klopapier')?.shopCat).toBe('haushalt');
+    expect(document.querySelector('.inline-edit'), 'Gang-Auswahl darf das Bearbeiten nicht schließen').toBeTruthy();
+  });
+
+  it('Termin: mehrere Zuständige, Kopie für den Partner mit Übernahme-Anfrage', async () => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+    vi.resetModules();
+    const { updateSettings, saveItem } = await import('./store');
+    updateSettings({ me: 'sebastian', server: '', code: '', role: 'write' });
+    const ev = saveItem({ id: 'ev1', kind: 'event', sub: 'schule', title: 'Elternabend', start: today(), end: today(), persons: ['ida'], owner: null } as never);
+    const { EditSheet } = await import('./ui/EditSheet');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    let copied: Record<string, unknown> | null = null;
+    render(h(EditSheet, { initial: { ...ev, sub: 'arzt' }, onClose: () => {}, onCopy: (c) => { copied = c as never; } }), root);
+    await tick(60);
+    const sheet = root.querySelector('.sheet')!;
+    const chip = (t: string) => [...sheet.querySelectorAll('.chip')].filter((c) => c.textContent?.trim() === t).pop()! as HTMLElement; // letzte Gruppe = „Wer kümmert sich?“
+    click(chip('Sebastian'));
+    await tick();
+    click(chip('Betty'));
+    await tick();
+    expect(chip('Sebastian').className).toContain('on');
+    expect(chip('Betty').className).toContain('on');
+    expect(chip('noch offen').className).not.toContain('on');
+    click([...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Speichern')!);
+    await tick(40);
+    const saved = (JSON.parse(localStorage.getItem('fp.items') ?? '[]') as { id: string; owner?: string; owners?: string[] }[]).find((i) => i.id === 'ev1')!;
+    expect(saved.owners).toEqual(['sebastian', 'betty']);
+    expect(saved.owner).toBe('sebastian'); // ältere App-Versionen sehen den ersten
+
+    // Kopie für Betty: neue Id, Anfrage offen, niemand zuständig
+    render(null, root);
+    render(h(EditSheet, { initial: { ...ev, ...saved } as never, onClose: () => {}, onCopy: (c) => { copied = c as never; } }), root);
+    await tick(60);
+    click([...root.querySelectorAll('button')].find((b) => b.textContent?.includes('Kopie für Betty'))!);
+    await tick(30);
+    expect(copied).toBeTruthy();
+    const c = copied as unknown as { id?: string; title?: string; owner?: string | null; owners?: string[]; ask?: { from: string; to: string; state: string } };
+    expect(c.id).toBeUndefined();
+    expect(c.title).toBe('Elternabend');
+    expect(c.owner).toBeNull();
+    expect(c.owners).toBeUndefined();
+    expect(c.ask).toMatchObject({ from: 'sebastian', to: 'betty', state: 'open' });
+    // Kopie öffnet sich als neuer Eintrag: Anfrage wird erst mit „Speichern“ gesendet
+    render(null, root);
+    render(h(EditSheet, { initial: c as never, onClose: () => {} }), root);
+    await tick(60);
+    expect(root.textContent).toContain('wird mit „Speichern“ gesendet');
+  });
+
+  it('Mahlzeit: Zutaten hinterlegen und auf die Einkaufsliste setzen (gemerkt fürs nächste Mal)', async () => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+    vi.resetModules();
+    const { updateSettings, addMeal, saveItem } = await import('./store');
+    updateSettings({ me: 'sebastian', server: '', code: '', role: 'write' });
+    saveItem({ id: 'm0', kind: 'meal', title: 'Spaghetti Bolognese', start: '2026-01-05', end: '2026-01-05', done: true, persons: [], ingredients: ['500 g Spaghetti', 'Hackfleisch', '2 Dosen Tomaten'] } as never);
+    addMeal(today(), 'Spaghetti Bolognese');
+    const { Meals } = await import('./ui/Meals');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    render(h(Meals, {}), root);
+    await tick(60);
+    // Übersicht: Einkaufswagen am Tag (Zutaten vom letzten Mal) und „Zutaten einkaufen“
+    const btn = [...root.querySelectorAll('button')].find((b) => b.textContent?.includes('Zutaten einkaufen'))!;
+    expect(btn.textContent).toContain('(3)');
+    click(btn);
+    await tick(40);
+    const shop = (JSON.parse(localStorage.getItem('fp.items') ?? '[]') as { kind: string; title?: string; qty?: string; deleted?: boolean }[]).filter((i) => i.kind === 'shop' && !i.deleted);
+    expect(shop.map((i) => `${i.qty ?? ''} ${i.title}`.trim()).sort()).toEqual(['2 Dosen Tomaten', '500 g Spaghetti', 'Hackfleisch']);
+    expect(root.textContent).toContain('3 Zutaten auf „Allgemeines“');
+    click(btn); // zweites Mal: alles schon drauf
+    await tick(40);
+    expect(root.textContent).toContain('3 standen schon drauf');
+  });
+
   it('Termineinladung: E-Mail-Feld im Termin-Sheet → POST /api/invite beim Speichern (und ohne Adresse kein Versand)', async () => {
     localStorage.clear();
     document.body.innerHTML = '';

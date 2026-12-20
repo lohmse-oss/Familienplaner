@@ -2,7 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useUiState } from '../resume';
 import { PERSONS, type Item } from '../core/types';
 import { haptic } from '../haptics';
-import { addShop, createShopList, deleteList, moveShop, removeShop, saveItem, sync, toggleShop, useStore } from '../store';
+import { addShop, createShopList, deleteList, moveShop, removeShop, renameShop, saveItem, setShopCat, sync, toggleShop, updateSettings, useStore } from '../store';
+import { groupShop, SHOP_CATS, shopCatOf, shopText } from '../core/shop';
+import type { ShopCat } from '../core/types';
+import { EditableText } from './common';
 import { Ic } from './icons';
 
 const rel = (a: Item, b: Item) => (b.ts ?? 0) - (a.ts ?? 0);
@@ -15,6 +18,7 @@ export function Shop({ focusSignal = 0 }: { focusSignal?: number }) {
   const [note, setNote] = useState('');
   const [listId, setListId] = useUiState('shop.list', ''); // '' = Standardliste „Allgemeines“
   const [moveId, setMoveId] = useState<string | null>(null); // Artikel zum Verschieben ausgewählt
+  const [editId, setEditId] = useState<string | null>(null); // Artikel, dessen Text gerade geändert wird
   const [editing, setEditing] = useState<string | null>(null); // null = zu, '' = neu anlegen, sonst Id der Liste
   const [name, setName] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -35,6 +39,7 @@ export function Shop({ focusSignal = 0 }: { focusSignal?: number }) {
   const allShop = items.filter((i) => i.kind === 'shop');
   const all = allShop.filter((i) => i.parent === pid); // aktive Liste (ohne parent = „Allgemeines“)
   const open = all.filter((i) => !i.deleted && !i.done).sort(rel);
+  const aisle = (settings.shopSort ?? 'aisle') === 'aisle'; // nach Gängen im Laden (Standard) oder neueste zuerst
   const done = all.filter((i) => !i.deleted && i.done).sort((a, b) => b.updated - a.updated);
   const week = Date.now() - 7 * 864e5;
   const doneRecent = done.filter((i) => i.updated > week);
@@ -80,13 +85,28 @@ export function Shop({ focusSignal = 0 }: { focusSignal?: number }) {
     if (dup) flash(dup === parts.length && parts.length === 1 ? 'Steht schon auf der Liste' : `${dup} bereits auf der Liste`);
   };
 
-  const Row = ({ i }: { i: Item }) => (
-    <div class={`shop-row ${i.done ? 'done' : ''} ${moveId === i.id ? 'on' : ''}`}>
+  // als Funktion statt Komponente: sonst würde jede Aktualisierung (Sync alle 12 s) das Eingabefeld beim Ändern neu aufbauen
+  const row = (i: Item) => (
+    <div key={i.id} class={`shop-row ${i.done ? 'done' : ''} ${moveId === i.id ? 'on' : ''} ${editId === i.id ? 'editing' : ''}`}>
       <button class="check-btn" disabled={readOnly} onClick={() => { haptic(i.done ? 'light' : 'success'); toggleShop(i.id); }} aria-label={i.done ? 'wieder offen' : 'abhaken'}>{i.done && <Ic n="check" size={16} sw={3} />}</button>
-      <span class="grow" onClick={() => { if (readOnly) return; haptic(i.done ? 'light' : 'success'); toggleShop(i.id); }}>{i.title}</span>
-      {i.by && i.by !== settings.me && <i class="dot" style={{ background: PERSONS[i.by].color }} title={`von ${PERSONS[i.by].name}`} />}
-      {!readOnly && <button class={`x-btn ${moveId === i.id ? 'on' : ''}`} onClick={(e) => { e.stopPropagation(); haptic(); setMoveId(moveId === i.id ? null : i.id); }} aria-label="in andere Liste verschieben" title="In andere Liste verschieben"><Ic n="move" size={16} /></button>}
-      {!readOnly && <button class="x-btn" onClick={() => removeShop([i.id])} aria-label="entfernen"><Ic n="x" size={16} /></button>}
+      <EditableText
+        text={shopText(i)}
+        display={<>{i.qty && <b class="qty">{i.qty}</b>}{i.title}</>}
+        extra={
+          <select class="cat-select" value={shopCatOf(i)} onChange={(e) => setShopCat(i.id, (e.target as HTMLSelectElement).value as ShopCat)} aria-label="Gang im Laden">
+            {SHOP_CATS.map((c) => <option key={c.cat} value={c.cat}>{c.label}</option>)}
+          </select>
+        }
+        disabled={readOnly}
+        editing={editId === i.id}
+        setEditing={(on) => setEditId(on ? i.id : null)}
+        onTap={() => { if (readOnly) return; haptic(i.done ? 'light' : 'success'); toggleShop(i.id); }}
+        onSave={(t) => renameShop(i.id, t)}
+      />
+      {editId !== i.id && i.by && i.by !== settings.me && <i class="dot" style={{ background: PERSONS[i.by].color }} title={`von ${PERSONS[i.by].name}`} />}
+      {!readOnly && editId !== i.id && <button class="x-btn" onClick={(e) => { e.stopPropagation(); setEditId(i.id); }} aria-label="Text ändern" title="Text ändern"><Ic n="edit" size={16} /></button>}
+      {!readOnly && editId !== i.id && <button class={`x-btn ${moveId === i.id ? 'on' : ''}`} onClick={(e) => { e.stopPropagation(); haptic(); setMoveId(moveId === i.id ? null : i.id); }} aria-label="in andere Liste verschieben" title="In andere Liste verschieben"><Ic n="move" size={16} /></button>}
+      {!readOnly && editId !== i.id && <button class="x-btn" onClick={() => removeShop([i.id])} aria-label="entfernen"><Ic n="x" size={16} /></button>}
     </div>
   );
 
@@ -146,7 +166,7 @@ export function Shop({ focusSignal = 0 }: { focusSignal?: number }) {
         <input ref={inputRef} type="text" placeholder="Artikel hinzufügen …" value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} enterkeyhint="done" autocomplete="off" />
         <button class="btn primary" type="submit" disabled={!text.trim()} aria-label="hinzufügen"><Ic n="plus" size={22} /></button>
       </form>}
-      {note ? <div class="hint neg">{note}</div> : open.length === 0 && all.length === 0 ? <div class="hint">Mehrere Artikel mit Komma trennen, z. B. „Milch, Brot, Eier“.</div> : null}
+      {note ? <div class="hint neg">{note}</div> : open.length === 0 && all.length === 0 ? <div class="hint">Mehrere Artikel mit Komma trennen, Mengen davor oder dahinter: „2 Milch, 500 g Mehl, Brot“.</div> : !readOnly && open.length > 0 ? <div class="hint">Antippen = abhaken · lange drücken oder <Ic n="edit" size={12} /> = Text ändern</div> : null}
 
       {!readOnly && suggestions.length > 0 && (
         <div class="chips scroll sugg">
@@ -156,9 +176,22 @@ export function Shop({ focusSignal = 0 }: { focusSignal?: number }) {
         </div>
       )}
 
+      {open.length > 1 && (
+        <div class="chips shop-sort" role="radiogroup" aria-label="Sortierung">
+          <button class={`chip ${aisle ? 'on' : ''}`} onClick={() => updateSettings({ shopSort: 'aisle' })}>Nach Gängen</button>
+          <button class={`chip ${!aisle ? 'on' : ''}`} onClick={() => updateSettings({ shopSort: 'new' })}>Neueste zuerst</button>
+        </div>
+      )}
       <section class="card shop-list">
         {open.length === 0 && <div class="empty"><Ic n="cart" size={26} /><br />Die Liste ist leer.<br /><span class="muted">Oben etwas eintragen – beide Handys sehen es sofort.</span></div>}
-        {open.map((i) => <Row key={i.id} i={i} />)}
+        {aisle
+          ? groupShop(open).map((g) => (
+              <div key={g.cat} class="shop-group">
+                <div class="shop-cat">{g.label}</div>
+                {g.items.map((i) => row(i))}
+              </div>
+            ))
+          : open.map((i) => row(i))}
       </section>
 
       {doneRecent.length > 0 && (
@@ -166,7 +199,7 @@ export function Shop({ focusSignal = 0 }: { focusSignal?: number }) {
           <button class="link done-toggle" onClick={() => setShowDone(!showDone)}><Ic n={showDone ? 'down' : 'right'} size={15} /> Erledigt ({doneRecent.length})</button>
           {showDone && (
             <section class="card shop-list">
-              {doneRecent.map((i) => <Row key={i.id} i={i} />)}
+              {doneRecent.map((i) => row(i))}
               {!readOnly && <div class="actions"><button class="btn danger" onClick={() => removeShop(doneRecent.map((i) => i.id))}>Erledigte entfernen</button></div>}
             </section>
           )}

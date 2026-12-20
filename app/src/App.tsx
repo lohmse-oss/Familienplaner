@@ -382,7 +382,7 @@ export function App() {
         />
       )}
       {sheet?.t === 'fact' && <FactSheet key={sheet.item?.id ?? 'new'} initial={sheet.item} onClose={close} />}
-      {sheet?.t === 'edit' && <EditSheet key={sheet.item.id ?? 'new'} initial={sheet.item} onClose={close} />}
+      {sheet?.t === 'edit' && <EditSheet key={sheet.item.id ?? `new:${sheet.item.ask?.at ?? ''}:${sheet.item.title ?? ''}`} initial={sheet.item} onClose={close} onCopy={(item) => setSheet({ t: 'edit', item })} />}
     </div>
   );
 }

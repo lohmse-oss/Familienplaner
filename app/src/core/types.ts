@@ -75,7 +75,8 @@ export interface Item {
   mode?: Mode; // presence
   away?: boolean; // presence/vacation: verreist (nicht vor Ort) · info (Event): auswärts statt zuhause
   sub?: EventSub; // event
-  owner?: PersonId | null; // event/task: wer kümmert sich
+  owner?: PersonId | null; // event/task: wer kümmert sich (bei mehreren: der erste – für ältere App-Versionen)
+  owners?: PersonId[]; // event/task: mehrere Zuständige (z. B. beide Eltern); fehlt = nur owner
   done?: boolean; // task
   note?: string;
   entitlement?: number; // config: Urlaubstage im Jahr
@@ -95,7 +96,21 @@ export interface Item {
   cat?: FactCat; // fact: Kategorie der Infomappe
   private?: boolean; // fact: nur für Eltern sichtbar (nicht im Lesezugriff)
   pool?: boolean; // meal: liegt im Pool (Tag abgelaufen ohne Bestätigung) statt auf einem Tag
+  ingredients?: string[]; // meal: Zutaten (für „auf die Einkaufsliste“)
+  qty?: string; // shop: Menge, z. B. „2×“, „500 g“
+  shopCat?: ShopCat; // shop: Gang/Abteilung (fehlt = automatisch aus dem Namen)
+  ignore?: boolean; // cover: Betreuungsbedarf bewusst ignorieren (keine Ampel, kein Hinweis)
 }
+
+/** Gänge im Laden – Reihenfolge = Sortierung der Einkaufsliste. */
+export type ShopCat = 'obst' | 'brot' | 'kuehl' | 'fleisch' | 'tk' | 'vorrat' | 'suess' | 'getraenke' | 'drogerie' | 'haushalt' | 'kind' | 'sonst';
+
+/** Alle Zuständigen eines Termins/einer Aufgabe (neues owners-Feld oder altes owner). */
+export const ownersOf = (it: Pick<Item, 'owner' | 'owners'>): PersonId[] => (it.owners?.length ? it.owners : it.owner ? [it.owner] : []);
+/** Zuständige setzen – owner bleibt der erste (ältere App-Versionen sehen dann wenigstens einen). */
+export const withOwners = (list: PersonId[]): Pick<Item, 'owner' | 'owners'> => ({ owner: list[0] ?? null, owners: list.length > 1 ? list : undefined });
+/** „Sebastian“ bzw. „Sebastian & Betty“ */
+export const ownerNames = (it: Pick<Item, 'owner' | 'owners'>) => ownersOf(it).map((p) => PERSONS[p].name).join(' & ');
 
 export interface Span {
   name: string;

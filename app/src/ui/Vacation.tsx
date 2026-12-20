@@ -4,7 +4,7 @@ import { dayOfYear, daysInYear, diff, fmt, fmtDays, fmtRange, MONTHS, range, tod
 import { gapRuns } from '../core/gaps';
 import { budget, entitlementOf, vacationReport, workdaysBetween, type VacationPeriod } from '../core/report';
 import { PARENTS, PERSONS, type PersonId } from '../core/types';
-import { applyToDays, setEntitlement, setPresenceRange, useStore, withUndo } from '../store';
+import { applyToDays, ignoreCare, setEntitlement, setPresenceRange, unignoreCare, useStore, withUndo } from '../store';
 import { Dot, Sheet } from './common';
 import { RangePicker } from './RangePicker';
 import { Ic } from './icons';
@@ -23,6 +23,7 @@ export function Vacation({ year, setYear, goWeek, plan }: Props) {
 
   const bridges = useMemo(() => findBridges(cal, year).sort((a, b) => b.total / b.cost - a.total / a.cost || a.gapStart.localeCompare(b.gapStart)), [cal, year]);
   const gaps = useMemo(() => gapRuns(cal, `${year}-01-01`, `${year}-12-31`), [cal, year]);
+  const ignoredY = cal.items.filter((i) => i.kind === 'cover' && i.ignore && i.end >= `${year}-01-01` && i.start <= `${year}-12-31`).sort((a, b) => a.start.localeCompare(b.start));
   const reports = PARENTS.map((p) => vacationReport(cal, p, year));
 
   const booked = (p: PersonId, a: string, b: string) => [...range(a, b)].every((d) => cal.day(d).parents[p].status === 'vacation');
@@ -108,10 +109,24 @@ export function Vacation({ year, setYear, goWeek, plan }: Props) {
           {gaps.map((g) => (
             <div key={g.start} class="line link-row" onClick={() => !readOnly && plan([...range(g.start, g.end)].filter((d) => !cal.isFree(d)))}>
               <span class="grow"><b>{fmtRange(g.start, g.end)}</b> · {g.who} · {g.why}<br /><span class="muted">{g.days} Arbeitstage offen</span></span>
+              {!readOnly && <button class="btn small" onClick={(e) => { e.stopPropagation(); ignoreCare(g.children, g.start, g.end); }} title="Keine Betreuung nötig – nicht mehr als offen anzeigen">ignorieren</button>}
               {!readOnly && <span class="btn small">planen</span>}
             </div>
           ))}
         </section>
+        {ignoredY.length > 0 && (
+          <>
+            <h3 class="section">Bewusst ignoriert</h3>
+            <section class="card">
+              {ignoredY.map((c) => (
+                <div key={c.id} class="line">
+                  <span class="grow muted"><b>{fmtRange(c.start, c.end)}</b> · {c.persons.length ? c.persons.map((p) => PERSONS[p].name).join(' & ') : 'alle Kinder'}</span>
+                  {!readOnly && <button class="btn small" onClick={() => unignoreCare([c.id])}>wieder prüfen</button>}
+                </div>
+              ))}
+            </section>
+          </>
+        )}
 
         <h3 class="section">Brückentage {year}</h3>
         <p class="hint">Sortiert nach Ausbeute: freie Tage am Stück pro Urlaubstag.</p>

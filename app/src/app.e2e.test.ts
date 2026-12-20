@@ -170,7 +170,7 @@ describe('E2E: App + Mahlzeiten-Flow', () => {
     expect(JSON.parse(localStorage.getItem('fp.chipOff') ?? '{}').partner).toBeGreaterThan(0); // Zahl gemerkt
   });
 
-  it('zeigt sonntags Briefing UND Demnächst-Streifen', async () => {
+  it('zeigt sonntags „Nächste Woche“ UND Demnächst-Streifen', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-22T12:00:00')); // Sonntag
     try {
@@ -182,7 +182,7 @@ describe('E2E: App + Mahlzeiten-Flow', () => {
       render(h(App, {}), root);
       await vi.advanceTimersByTimeAsync(100);
       const txt = document.body.textContent ?? '';
-      expect(txt).toContain('Briefing'); // Sonntags-Briefing
+      expect(txt).toContain('Nächste Woche'); // Wochenkarte (So: Di–So, Montag steht in der Morgen-Karte)
       expect(txt).toContain('Demnächst'); // Streifen bleibt sichtbar
       expect(document.querySelector('.strip2')).toBeTruthy();
       expect(document.querySelectorAll('.strip2 .cell').length).toBe(14); // 2 Personen x 7 Tage
@@ -191,7 +191,7 @@ describe('E2E: App + Mahlzeiten-Flow', () => {
     }
   });
 
-  it('Dummy-Daten: Briefing mit Anwesenheit/Events, Morgen wie Heute, Neuanlage leeres Datum + Plausibilitaet', async () => {
+  it('Dummy-Daten: Wochenkarte mit Anwesenheit/Events, Morgen wie Heute, Neuanlage leeres Datum + Plausibilitaet', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-22T12:00:00')); // Sonntag
     try {
@@ -214,18 +214,19 @@ describe('E2E: App + Mahlzeiten-Flow', () => {
       render(h(App, {}), root);
       await vi.advanceTimersByTimeAsync(120);
 
-      // Sonntags-Briefing: je Tag eine Zeile, steht NACH dem Demnächst-Streifen
+      // Wochenkarte (Was läuft): je Tag ein Kopf und darunter eine Liste; steht VOR dem Demnächst-Streifen
       const html = document.body.innerHTML;
       expect(html.indexOf('Demnächst')).toBeGreaterThanOrEqual(0);
-      expect(html.indexOf('Demnächst')).toBeLessThan(html.indexOf('Briefing'));
-      const days = [...document.querySelectorAll('.brief-day')];
-      expect(days.length, 'Briefing-Zeilen je Tag fehlen').toBeGreaterThanOrEqual(2); // Mo (HO+Elternabend) und Di (DR+Aufgabe)
-      const flowTxt = days.map((d) => d.textContent ?? '').join('\n');
-      expect(flowTxt).toContain('Sebastian: Homeoffice');
-      expect(flowTxt).toContain('Betty: Dienstreise');
-      expect(flowTxt).toContain('Elternabend (Sebastian)');
-      expect(flowTxt).toContain('Dummy-Aufgabe');
-      expect(days[0].querySelector('.bf-day'), 'Tag-Label je Briefing-Zeile fehlt').toBeTruthy();
+      expect(html.indexOf('Nächste Woche')).toBeLessThan(html.indexOf('Demnächst'));
+      const days = [...document.querySelectorAll('.week-card .wk-day')];
+      expect(days.length, 'Tage der Wochenkarte fehlen').toBeGreaterThanOrEqual(1); // Di (DR+Aufgabe); Mo steht in der Morgen-Karte
+      expect(days[0].querySelector('.wk-head')!.textContent).toBe(`Di ${t2.slice(8)}.${t2.slice(5, 7)}.`);
+      const lines = [...days[0].querySelectorAll('.wk-line')].map((l) => l.textContent ?? '');
+      expect(lines.some((l) => l.includes('Betty: Dienstreise (Messe) · bis Mi')), lines.join(' | ')).toBe(true); // Mehrtägiges einmal mit „bis“
+      expect(lines.some((l) => l.includes('Dummy-Aufgabe'))).toBe(true);
+      expect(document.querySelector('.week-card')!.textContent!.split('Betty: Dienstreise').length).toBe(2); // nicht an jedem Tag wiederholt
+      const morgen = document.querySelectorAll('.today-card')[1].textContent ?? '';
+      expect(morgen).toContain('Elternabend'); // Mo = Morgen-Karte
       expect(document.body.textContent).not.toContain('Betreuung offen'); // redundant zum Achtung-Chip
 
       // Morgen-Karte: gleiche Inhaltskategorien wie Heute (Wer-Zeile mit Status)
@@ -419,9 +420,9 @@ describe('E2E: App + Mahlzeiten-Flow', () => {
 
 /**
  * E2E für den Menü-Umbau: Urlaubsplanung als Reiter (ohne Dienstreisen, Ampel bleibt), Verlauf
- * (nur Urlaub, keine Aufgaben), Event-Uhrzeit, Briefing mit Events, Undo – plus seeded Monkeytest.
+ * (nur Urlaub, keine Aufgaben), Event-Uhrzeit, Wochenkarte mit Events, Undo – plus seeded Monkeytest.
  */
-describe('E2E: Urlaubsplanung, Verlauf, Event-Uhrzeit, Briefing, Undo, Monkey', () => {
+describe('E2E: Urlaubsplanung, Verlauf, Event-Uhrzeit, Wochenkarte, Undo, Monkey', () => {
   beforeAll(() => {
     // jsdom: scrollIntoView/IntersectionObserver fehlen
     (Element.prototype as unknown as { scrollIntoView?: () => void }).scrollIntoView ??= () => {};
@@ -526,14 +527,15 @@ describe('E2E: Urlaubsplanung, Verlauf, Event-Uhrzeit, Briefing, Undo, Monkey', 
     expect(cells[2].textContent).toContain('Schließtag Schule'); // Betreuungsbedarf bleibt
     const dateCell = row.querySelector('.tl-date')!;
     expect(dateCell.textContent).toContain('18:00 Festival'); // Event mit Uhrzeit
-    expect(dateCell.textContent).toContain('Tag 1/2');
+    const span = Math.round((Date.parse(d2) - Date.parse(d)) / 864e5) + 1; // Fr → Mo: 4 Tage (Wochenende liegt dazwischen)
+    expect(dateCell.textContent).toContain(`Tag 1/${span}`);
     expect(row.querySelector('.lamp'), 'Ampel fehlt in der Datumsspalte').toBeTruthy(); // bleibt (HO + Schließtag → maybe)
 
     // nächster Arbeitstag: Urlaub angezeigt, Event-Uhrzeit an jedem Tag des Zeitraums
     const row2 = document.querySelector(`#tl-${d2}`)!.closest('.tl-row')!;
     expect(top(row2.querySelectorAll('.tl-cell')[0])).toContain('Urlaub');
     expect(row2.querySelector('.tl-date')!.textContent).toContain('18:00');
-    expect(row2.querySelector('.tl-date')!.textContent).toContain('Tag 2/2');
+    expect(row2.querySelector('.tl-date')!.textContent).toContain(`Tag ${span}/${span}`);
 
     // Ebenen-Menü im Verlauf ohne Aufgaben-Toggle
     click(document.querySelector('.layer-menu button')!);
@@ -602,7 +604,7 @@ describe('E2E: Urlaubsplanung, Verlauf, Event-Uhrzeit, Briefing, Undo, Monkey', 
     expect(lsItems().find((i) => i.id === 'ux2')?.deleted).toBe(true); // bleibt gelöscht
   });
 
-  it('Briefing sonntags: Events der Woche, mehrtägige an jedem Tag mit Uhrzeit und „Tag x/y“', async () => {
+  it('Wochenkarte: mehrtägige Events an jedem Tag mit Uhrzeit und „Tag x/y“', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-22T12:00:00')); // Sonntag
     try {
@@ -612,16 +614,16 @@ describe('E2E: Urlaubsplanung, Verlauf, Event-Uhrzeit, Briefing, Undo, Monkey', 
       const { saveItem, updateSettings } = await import('./store');
       updateSettings({ me: 'sebastian', server: '', code: '' });
       const t = today(); // So 22.11.2026
-      const t1 = addDays(t, 1); // Mo
-      const t3 = addDays(t, 3); // Mi
-      saveItem({ id: 'b1', kind: 'info', title: 'Festival X', start: t1, end: t3, time: '18:00', persons: ['ida'], updated: 0 } as never);
+      const t2 = addDays(t, 2); // Di (Mo steht in der Morgen-Karte)
+      const t4 = addDays(t, 4); // Do
+      saveItem({ id: 'b1', kind: 'info', title: 'Festival X', start: t2, end: t4, time: '18:00', persons: ['ida'], updated: 0 } as never);
       const root = document.createElement('div');
       document.body.appendChild(root);
       render(h(App, {}), root);
       await vi.advanceTimersByTimeAsync(120);
-      const lines = [...document.querySelectorAll('.brief-day')].map((d) => d.textContent ?? '');
+      const lines = [...document.querySelectorAll('.week-card .wk-line')].map((d) => d.textContent ?? '');
       const fest = lines.filter((l) => l.includes('Festival X'));
-      expect(fest.length).toBe(3); // Mo, Di, Mi – mehrtägiges Event an jedem Tag
+      expect(fest.length).toBe(3); // Di, Mi, Do – mehrtägiges Event an jedem Tag
       expect(fest[0]).toContain('18:00');
       expect(fest[0]).toContain('Tag 1/3');
       expect(fest[1]).toContain('Tag 2/3');

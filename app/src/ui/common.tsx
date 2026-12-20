@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Coverage, ParentStatus } from '../core/calendar';
 import { fmt, maskDateDigits, parseUserDate } from '../core/dates';
-import { ALL, PERSONS, type Item, type PersonId } from '../core/types';
+import { ALL, ownersOf, PERSONS, type Item, type PersonId } from '../core/types';
 import { haptic } from '../haptics';
 import { toggleTask, updateSettings, useStore } from '../store';
 import { Ic } from './icons';
@@ -47,6 +47,8 @@ export const PersonTag = ({ p }: { p: PersonId }) => (
     {PERSONS[p].name}
   </span>
 );
+/** Alle Zuständigen als Namens-Etiketten (ein oder mehrere). */
+export const OwnerTags = ({ it }: { it: Pick<Item, 'owner' | 'owners'> }) => <>{ownersOf(it).map((p) => <PersonTag key={p} p={p} />)}</>;
 
 export function Pill({ coverage }: { coverage: Coverage }) {
   if (coverage === 'none') return null;
@@ -214,5 +216,94 @@ export function Sheet(props: { title: string; onClose: () => void; children: Com
         {props.footer && <div class="sheet-foot">{props.footer}</div>}
       </div>
     </div>
+  );
+}
+
+/**
+ * Text eines Listeneintrags (Einkauf, Checkliste) – antippen = onTap (z. B. abhaken), lange drücken oder der
+ * Stift-Knopf (edit = true von außen) = Text direkt in der Zeile ändern. Enter/Fokusverlust speichert, Esc bricht ab.
+ */
+export function EditableText({ text, display, extra, onTap, onSave, disabled, editing, setEditing }: {
+  text: string;
+  display?: ComponentChildren; // Darstellung außerhalb des Bearbeitens (Standard: text)
+  extra?: ComponentChildren; // zusätzliche Felder beim Bearbeiten (z. B. Gang-Auswahl) – Fokuswechsel dorthin schließt nicht
+  onTap?: () => void;
+  onSave: (t: string) => void;
+  disabled?: boolean;
+  editing: boolean;
+  setEditing: (on: boolean) => void;
+}) {
+  const [val, setVal] = useState(text);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const long = useRef(false);
+  const at = useRef({ x: 0, y: 0 });
+  const input = useRef<HTMLInputElement>(null);
+  const closed = useRef(false); // Enter + Fokusverlust nicht doppelt speichern
+  useEffect(() => {
+    if (!editing) return;
+    closed.current = false;
+    setVal(text);
+    setTimeout(() => {
+      input.current?.focus();
+      input.current?.select();
+    }, 30);
+  }, [editing]);
+  const stop = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  const commit = () => {
+    if (closed.current) return;
+    closed.current = true;
+    const t = (input.current?.value ?? val).trim(); // direkt aus dem Feld: auch wenn der letzte Tastendruck noch nicht gerendert ist
+    if (t && t !== text) onSave(t);
+    setEditing(false);
+  };
+  if (editing)
+    return (
+      <form
+        class="grow inline-edit"
+        onSubmit={(e) => { e.preventDefault(); commit(); }}
+        onFocusOut={(e) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) commit(); }}
+      >
+        <input
+          type="text"
+          value={val}
+          ref={input}
+          onInput={(e) => setVal((e.target as HTMLInputElement).value)}
+          onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); closed.current = true; setEditing(false); } }}
+          enterkeyhint="done"
+          autocomplete="off"
+          aria-label="Text ändern"
+        />
+        {extra}
+      </form>
+    );
+  return (
+    <span
+      class="grow"
+      onPointerDown={(e) => {
+        if (disabled) return;
+        long.current = false;
+        at.current = { x: e.clientX, y: e.clientY };
+        stop();
+        timer.current = setTimeout(() => {
+          long.current = true;
+          haptic();
+          setEditing(true);
+        }, 480);
+      }}
+      onPointerMove={(e) => { if (Math.abs(e.clientX - at.current.x) + Math.abs(e.clientY - at.current.y) > 12) stop(); }}
+      onPointerUp={stop}
+      onPointerCancel={stop}
+      onPointerLeave={stop}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={() => {
+        if (long.current) { long.current = false; return; } // langes Drücken ist kein Antippen
+        onTap?.();
+      }}
+    >
+      {display ?? text}
+    </span>
   );
 }

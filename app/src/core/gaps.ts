@@ -1,6 +1,6 @@
 import type { Calendar } from './calendar';
 import { addDays, range } from './dates';
-import { PERSONS } from './types';
+import { PERSONS, type PersonId } from './types';
 
 export interface GapRun {
   start: string;
@@ -8,6 +8,7 @@ export interface GapRun {
   days: number; // betroffene Arbeitstage
   who: string;
   why: string;
+  children: PersonId[]; // betroffene Kinder (für „Ignorieren“)
 }
 
 /**
@@ -16,19 +17,19 @@ export interface GapRun {
  */
 export function gapRuns(cal: Calendar, from: string, to: string): GapRun[] {
   const runs: GapRun[] = [];
-  let cur: (GapRun & { kids: Set<string>; reasons: Set<string> }) | null = null;
+  let cur: (GapRun & { kids: Set<PersonId>; reasons: Set<string> }) | null = null;
   const flush = () => {
-    if (cur) runs.push({ start: cur.start, end: cur.end, days: cur.days, who: [...cur.kids].join(' & '), why: [...cur.reasons].join(', ') });
+    if (cur) runs.push({ start: cur.start, end: cur.end, days: cur.days, who: [...cur.kids].map((k) => PERSONS[k].name).join(' & '), why: [...cur.reasons].join(', '), children: [...cur.kids] });
     cur = null;
   };
   for (const d of range(from, to)) {
     const day = cal.day(d);
     if (day.coverage === 'gap') {
-      cur ??= { start: d, end: d, days: 0, who: '', why: '', kids: new Set(), reasons: new Set() };
+      cur ??= { start: d, end: d, days: 0, who: '', why: '', children: [], kids: new Set(), reasons: new Set() };
       cur.end = d;
       cur.days++;
       for (const n of day.needs) {
-        cur.kids.add(PERSONS[n.child].name);
+        cur.kids.add(n.child);
         cur.reasons.add(n.reason);
       }
     } else if (day.workday) flush();
