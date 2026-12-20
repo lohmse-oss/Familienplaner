@@ -1,7 +1,7 @@
 import { evText, needsOwner, type Calendar } from './calendar';
 import { addDays, ageOn, dow, fmtShort, range, WD } from './dates';
 import { ALL_LAYERS, type Layers } from './layers';
-import { MODE_LABEL, PARENTS, PERSONS, type Item, type PersonId } from './types';
+import { MODE_LABEL, ownerNames, ownersOf, PARENTS, PERSONS, type Item, type PersonId } from './types';
 
 /**
  * „Was läuft diese Woche?“ – eine aufgeräumte Liste je Tag für Startseite und Text-Widget.
@@ -88,13 +88,14 @@ export function agenda(cal: Calendar, from: string, to: string, L: Layers = ALL_
     if (L.events) {
       for (const e of d.events) {
         const who = e.persons.length ? ` (${names(e.persons)})` : '';
-        const owner = e.owner ? (e.persons.includes(e.owner) ? '' : ` → ${PERSONS[e.owner].name}`) : needsOwner(e) ? ' · wer kümmert sich?' : '';
-        push(date, { key: `ev:${e.id}:${date}`, icon: 'addcal', text: `${evText(e, date)}${who}${owner}`, alert: !e.owner && needsOwner(e), item: e });
+        const os = ownersOf(e);
+        const owner = os.length ? (os.every((o) => e.persons.includes(o)) ? '' : ` → ${ownerNames(e)}`) : needsOwner(e) ? ' · wer kümmert sich?' : '';
+        push(date, { key: `ev:${e.id}:${date}`, icon: 'addcal', text: `${evText(e, date)}${who}${owner}`, alert: !os.length && needsOwner(e), item: e });
       }
       for (const i of d.info)
         push(date, { key: `in:${i.id}:${date}`, icon: 'ticket', text: `${evText(i, date)}${i.persons.length ? ` (${names(i.persons)})` : ''}${i.away ? ' (auswärts)' : ''}`, item: i });
     }
-    if (L.tasks) for (const x of d.tasks.filter((x) => !x.done)) push(date, { key: `tk:${x.id}`, icon: 'tasks', text: `Aufgabe: ${x.title || ''}${x.owner ? ` → ${PERSONS[x.owner].name}` : ''}`, item: x });
+    if (L.tasks) for (const x of d.tasks.filter((x) => !x.done)) push(date, { key: `tk:${x.id}`, icon: 'tasks', text: `Aufgabe: ${x.title || ''}${x.owner ? ` → ${ownerNames(x)}` : ''}`, item: x });
     if (L.birthdays)
       for (const b of d.birthdays) {
         const age = ageOn(b.start, date);

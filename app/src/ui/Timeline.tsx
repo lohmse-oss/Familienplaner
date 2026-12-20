@@ -3,7 +3,7 @@ import { evText, type DayInfo } from '../core/calendar';
 import { addDays, dow, fmt, fmtDays, fmtShort, isoWeek, MONTHS, range, today, weekStart, WD } from '../core/dates';
 import { marksOf, type Layers } from '../core/layers';
 import { bridgeTips, bridgeYear } from '../core/tips';
-import { ALL, PARENTS, PERSONS, type PersonId } from '../core/types';
+import { ALL, ownersOf, PARENTS, PERSONS, type PersonId } from '../core/types';
 import { useStore } from '../store';
 import { DateInput, STATUS_LABEL } from './common';
 import { Ic, StatusIc } from './icons';
@@ -15,7 +15,7 @@ const MAX_AHEAD = 365 * 3;
 /** Was steht für eine Person an einem Tag an? Eltern: nur Urlaub (keine sonstige Anwesenheit) + Termine. Kinder: Betreuungsbedarf + Termine. Feste Zeilenhöhe – was nicht passt, zählt „+n“. */
 function PersonCell({ p, d, L }: { p: PersonId; d: DayInfo; L: Layers }) {
   const adult = PERSONS[p].adult;
-  const evs = L.events ? d.events.filter((e) => e.owner === p || e.persons.includes(p)) : [];
+  const evs = L.events ? d.events.filter((e) => ownersOf(e).includes(p) || e.persons.includes(p)) : [];
   const lines = evs.map((e) => ({ id: e.id, text: evText(e, d.date) }));
   const shown = lines.length > 2 ? lines.slice(0, 1) : lines;
   const count = lines.length;

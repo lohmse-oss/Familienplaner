@@ -14,10 +14,12 @@ import { nativeConfigure, nativeMarkSeen, nativeSeen } from './native';
 import { VERB_TEXT, type Verb } from './core/describe';
 import type { WidgetStyle } from './core/widget';
 import { pushWidget } from './widget';
-import { PERSONS, type HolidayData, type Item, type Mode, type PersonId } from './core/types';
+import { learnedShopCat, parseShop } from './core/shop';
+import { PERSONS, withOwners, type ShopCat, type HolidayData, type Item, type Mode, type PersonId } from './core/types';
 
 export interface Settings {
   widgetStyle: WidgetStyle;
+  shopSort?: 'aisle' | 'new'; // Einkaufsliste: nach Gängen im Laden (Standard) oder neueste zuerst
   widgetScale: { nothing: number; standard: number; circle: number }; // Schriftgröße: Nothing-Label, Standard-Widget, Kreis-Zahlen (1 = normal; Default 175 %/100 %/175 %)
   notifyPartner: boolean; // Hinweis, wenn der Partner etwas einträgt
   theme: 'system' | 'light' | 'dark';
@@ -262,7 +264,7 @@ export function toggleTask(t: Item) {
 export function answerAsk(it: Item, yes: boolean) {
   if (!it.ask) return;
   const ask = { ...it.ask, state: yes ? ('accepted' as const) : ('declined' as const), at: Date.now() };
-  saveItem({ ...it, owner: yes ? settings.me : it.owner, ask });
+  saveItem({ ...it, ...(yes ? withOwners([settings.me]) : {}), ask });
 }
 
 /* ---------- Checklisten ---------- */
@@ -360,18 +362,51 @@ export function createShopList(title: string): string {
   return id;
 }
 
+/**
+ * Artikel eintragen; Menge wird aus dem Text gelöst („2 Milch“, „500 g Mehl“). Steht der Artikel schon offen auf der
+ * Liste, wird nur eine neu angegebene Menge übernommen (true) – sonst gilt er als Duplikat (false).
+ */
 export function addShop(title: string, parent?: string): boolean {
-  const t = title.trim();
+  const { title: t, qty } = parseShop(title);
   if (!t) return false;
-  if (items.some((i) => i.kind === 'shop' && !i.deleted && !i.done && i.parent === parent && i.title?.toLowerCase() === t.toLowerCase())) return false;
-  saveItem({ id: newId(), kind: 'shop', title: t, parent, persons: [], start: nowIso(), end: nowIso(), ts: Date.now() });
+  const dup = items.find((i) => i.kind === 'shop' && !i.deleted && !i.done && i.parent === parent && i.title?.toLowerCase() === t.toLowerCase());
+  if (dup) {
+    if (!qty || qty === dup.qty) return false;
+    saveItem({ ...dup, qty });
+    return true;
+  }
+  const shopCat = learnedShopCat(items, t); // von Hand umsortierte Artikel landen wieder im selben Gang
+  saveItem({ id: newId(), kind: 'shop', title: t, qty, shopCat, parent, persons: [], start: nowIso(), end: nowIso(), ts: Date.now() });
   return true;
 }
-/** Text eines Artikels ändern (z. B. „Milch“ → „Milch 3,5 %“). */
-export function renameShop(id: string, title: string) {
+/** Mehrere Artikel auf eine Einkaufsliste (z. B. Zutaten einer Mahlzeit): wie viele neu, wie viele standen schon drauf. */
+export function addManyToShop(list: string[], parent?: string): { added: number; dup: number } {
+  let added = 0;
+  batch(() => {
+    for (const t of list) if (addShop(t, parent)) added++;
+  });
+  return { added, dup: list.length - added };
+}
+
+/** Gang eines Artikels von Hand setzen – wird für denselben Artikel künftig gemerkt. */
+export function setShopCat(id: string, cat: ShopCat) {
   const cur = items.find((i) => i.id === id);
-  const t = title.trim();
-  if (cur && t && t !== cur.title) saveItem({ ...cur, title: t });
+  if (cur && cur.shopCat !== cat) saveItem({ ...cur, shopCat: cat });
+}
+/** Betreuungsphase bewusst ignorieren (keine Ampel, kein Achtung-Hinweis) – mit „Rückgängig“. */
+export function ignoreCare(children: PersonId[], start: string, end: string) {
+  withUndo('Betreuung ignoriert', () => saveItem({ id: newId(), kind: 'cover', ignore: true, title: 'Ignoriert', persons: children, start, end }), `${children.map((c) => PERSONS[c].name).join(' & ')}, ${fmtShort(start)}–${fmtShort(end)}`);
+}
+/** Ignorieren zurücknehmen: die Phase zählt wieder als Betreuungsbedarf. */
+export function unignoreCare(ids: string[]) {
+  withUndo('Betreuung wird wieder geprüft', () => batch(() => ids.forEach((id) => deleteItem(id))));
+}
+
+/** Text eines Artikels ändern (z. B. „Milch“ → „2 Milch 3,5 %“) – Menge wird wieder herausgelöst. */
+export function renameShop(id: string, text: string) {
+  const cur = items.find((i) => i.id === id);
+  const { title: t, qty } = parseShop(text);
+  if (cur && t && (t !== cur.title || qty !== cur.qty)) saveItem({ ...cur, title: t, qty });
 }
 export function toggleShop(id: string) {
   const cur = items.find((i) => i.id === id);

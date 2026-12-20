@@ -20,7 +20,9 @@ import { planPresence } from './presence';
 import { ALL_NOTICE_CATS, DEFAULT_NOTICE_PREFS, LEAD_CHOICES, buildNotices, leadDays, normalizeNoticePrefs, type LeadChoice, type NoticeCat } from './notify';
 import { budget, vacationReport } from './report';
 import { doneMeals, mealOn, nextFreeMealDay, overdueMeals, plannedMeals, poolMeals, swapMeals } from './meals';
-import type { HolidayData, Item, PersonId } from './types';
+import { ownerNames, ownersOf, withOwners, type HolidayData, type Item, type PersonId } from './types';
+import { groupShop, guessShopCat, learnedShopCat, parseShop, shopText } from './shop';
+import { ingredientsOf, parseIngredients } from './meals';
 
 const data = hd as HolidayData;
 let n = 0;
@@ -1105,5 +1107,87 @@ describe('Einladung (invitePayload / validInvite / inviteMail)', () => {
     expect(noSender.subject).toContain('Einladung: Termin');
     expect(noSender.text).toContain('Liebe Grüße, Familienplaner');
     expect(noSender.text).not.toContain('Ort:');
+  });
+});
+
+describe('Mehrere Zuständige', () => {
+  it('owners mit Rückfall auf owner, Namen, Filter', () => {
+    expect(ownersOf({ owner: 'betty' })).toEqual(['betty']);
+    expect(ownersOf({ owner: 'sebastian', owners: ['sebastian', 'betty'] })).toEqual(['sebastian', 'betty']);
+    expect(withOwners(['sebastian', 'betty'])).toEqual({ owner: 'sebastian', owners: ['sebastian', 'betty'] });
+    expect(withOwners(['betty'])).toEqual({ owner: 'betty', owners: undefined });
+    expect(withOwners([])).toEqual({ owner: null, owners: undefined });
+    const e = item({ kind: 'event', title: 'Elternabend', start: '2027-03-16', persons: ['ida'], ...withOwners(['sebastian', 'betty']) });
+    expect(ownerNames(e)).toBe('Sebastian & Betty');
+    expect(relevant(e, ['betty'])).toBe(true); // zweite Zuständige zählt beim Personenfilter
+  });
+
+  it('„nicht vor Ort“ nur, wenn keiner der Zuständigen da ist', () => {
+    const e = item({ kind: 'event', title: 'Elternabend', start: '2027-03-16', ...withOwners(['sebastian', 'betty']) });
+    const trip = item({ kind: 'presence', mode: 'trip', persons: ['sebastian'], start: '2027-03-16' });
+    expect(buildCalendar([e, trip], data).day('2027-03-16').warnings).toEqual([]);
+    const trip2 = item({ kind: 'presence', mode: 'trip', persons: ['betty'], start: '2027-03-16' });
+    expect(buildCalendar([e, trip, trip2], data).day('2027-03-16').warnings).toEqual(['Elternabend: Sebastian & Betty sind nicht vor Ort']);
+    const w = buildWidgetData(buildCalendar([e], data), '2027-03-16', new Date(2027, 2, 16, 8, 0));
+    expect(w.home[0].lines.map((l) => l.text)).toContain('· Elternabend (Sebastian & Betty)');
+  });
+});
+
+describe('Betreuung ignorieren', () => {
+  it('ignorierter Bedarf: keine Ampel, keine Lücke, aber nachvollziehbar', () => {
+    const care = item({ kind: 'care', title: 'Schließtag Kita', persons: ['irma'], start: '2027-03-15', end: '2027-03-19' });
+    const ign = item({ kind: 'cover', ignore: true, title: 'Ignoriert', persons: ['irma'], start: '2027-03-15', end: '2027-03-19' });
+    const before = buildCalendar([care], data);
+    expect(before.day('2027-03-16').coverage).toBe('gap');
+    expect(gapRuns(before, '2027-03-01', '2027-03-31')[0]).toMatchObject({ start: '2027-03-15', end: '2027-03-19', children: ['irma'] });
+    const cal = buildCalendar([care, ign], data);
+    const d = cal.day('2027-03-16');
+    expect(d.coverage).toBe('none');
+    expect(d.needs).toEqual([]);
+    expect(d.ignored).toEqual([{ child: 'irma', reason: 'Schließtag Kita' }]);
+    expect(d.ignoredBy.map((c) => c.id)).toEqual([ign.id]);
+    expect(d.cover).toEqual([]); // zählt nicht als „Betreuung durch Dritte“
+    expect(gapRuns(cal, '2027-03-01', '2027-03-26')).toEqual([]); // ab 30.03. Osterferien = echte Lücke
+  });
+  it('gilt nur für das genannte Kind', () => {
+    const care = item({ kind: 'care', title: 'Krank', persons: ['ida', 'irma'], start: '2027-03-16' });
+    const ign = item({ kind: 'cover', ignore: true, persons: ['irma'], start: '2027-03-16' });
+    const d = buildCalendar([care, ign], data).day('2027-03-16');
+    expect(d.needs.map((n) => n.child)).toEqual(['ida']);
+    expect(d.coverage).toBe('gap');
+  });
+});
+
+describe('Einkauf: Mengen und Gänge', () => {
+  it('Mengen aus der Eingabe lösen', () => {
+    expect(parseShop('2 Milch')).toEqual({ title: 'Milch', qty: '2×' });
+    expect(parseShop('Milch x2')).toEqual({ title: 'Milch', qty: '2×' });
+    expect(parseShop('500g Mehl')).toEqual({ title: 'Mehl', qty: '500 g' });
+    expect(parseShop('Mehl 500 g')).toEqual({ title: 'Mehl', qty: '500 g' });
+    expect(parseShop('2 Dosen Tomaten')).toEqual({ title: 'Tomaten', qty: '2 Dosen' });
+    expect(parseShop('1,5 l Wasser')).toEqual({ title: 'Wasser', qty: '1,5 l' });
+    expect(parseShop('7up')).toEqual({ title: '7up' });
+    expect(shopText({ title: 'Milch', qty: '2×' })).toBe('2× Milch');
+  });
+  it('Gänge raten – Wortende zählt bei Komposita', () => {
+    const cases: [string, string][] = [['Reis', 'vorrat'], ['Eis', 'tk'], ['Vollmilch', 'kuehl'], ['Orangensaft', 'getraenke'], ['Kirschtomaten', 'obst'], ['Hackfleisch', 'fleisch'], ['Klopapier', 'drogerie'], ['Toastbrot', 'brot'], ['Geschenkpapier', 'sonst']];
+    for (const [t, c] of cases) expect(guessShopCat(t), t).toBe(c);
+  });
+  it('gemerkter Gang und Gruppierung in Ladenreihenfolge', () => {
+    const a = item({ kind: 'shop', title: 'Erdnussbutter', shopCat: 'vorrat', start: '2027-01-01', updated: 5 });
+    expect(learnedShopCat([a], 'erdnussbutter')).toBe('vorrat');
+    const list = [item({ kind: 'shop', title: 'Klopapier', start: '2027-01-01' }), item({ kind: 'shop', title: 'Milch', start: '2027-01-01' }), item({ kind: 'shop', title: 'Bananen', start: '2027-01-01' }), a];
+    expect(groupShop(list).map((g) => g.label)).toEqual(['Obst & Gemüse', 'Kühlregal', 'Vorrat & Konserven', 'Drogerie']);
+  });
+});
+
+describe('Mahlzeiten: Zutaten', () => {
+  it('Freitext → Liste, gemerkte Zutaten vom gleichen Gericht', () => {
+    expect(parseIngredients('500 g Spaghetti\nHack, Tomaten ,  \nHack')).toEqual(['500 g Spaghetti', 'Hack', 'Tomaten']);
+    const old = item({ kind: 'meal', title: 'Spaghetti Bolognese', start: '2027-01-01', ingredients: ['Spaghetti', 'Hack'] });
+    const neu = item({ kind: 'meal', title: 'spaghetti bolognese ', start: '2027-02-01' });
+    expect(ingredientsOf(neu, [old, neu])).toEqual(['Spaghetti', 'Hack']);
+    expect(ingredientsOf({ ...neu, ingredients: ['Zucchini'] }, [old, neu])).toEqual(['Zucchini']);
+    expect(ingredientsOf(item({ kind: 'meal', title: 'Pizza', start: '2027-02-02' }), [old])).toEqual([]);
   });
 });

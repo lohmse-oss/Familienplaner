@@ -42,3 +42,19 @@ export function swapMeals(a: Item, b: Item): [Item, Item] {
   const poolToDay = { ...pooled, pool: false, start: planned.start, end: planned.end };
   return a.pool ? [poolToDay, plannedToPool] : [plannedToPool, poolToDay];
 }
+
+/** Zutaten aus Freitext: eine pro Zeile oder mit Komma getrennt. */
+export const parseIngredients = (text: string) => [...new Set(text.split(/[,\n;]/).map((s) => s.trim()).filter(Boolean))];
+
+/**
+ * Zutaten einer Mahlzeit – eigene oder gemerkte vom letzten Mal, als es dasselbe Gericht gab
+ * (so muss man „Spaghetti Bolognese“ nur einmal mit Zutaten versehen).
+ */
+export function ingredientsOf(meal: Pick<Item, 'id' | 'title' | 'ingredients'>, items: Item[]): string[] {
+  if (meal.ingredients?.length) return meal.ingredients;
+  const k = meal.title?.trim().toLowerCase();
+  if (!k) return [];
+  let best: Item | undefined;
+  for (const i of items) if (i.kind === 'meal' && i.id !== meal.id && i.ingredients?.length && i.title?.trim().toLowerCase() === k && (!best || i.updated > best.updated)) best = i;
+  return best?.ingredients ?? [];
+}

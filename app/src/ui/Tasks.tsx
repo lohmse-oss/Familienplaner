@@ -5,7 +5,7 @@ import { relevant } from '../core/filter';
 import { EVERY_LABEL, LEAD_LABEL, type Item } from '../core/types';
 import { haptic } from '../haptics';
 import { batch, deleteItem, saveItem, toggleTask, useStore } from '../store';
-import { PersonFilterBar, PersonTag } from './common';
+import { OwnerTags, PersonFilterBar } from './common';
 import { Ic } from './icons';
 
 export function Tasks({ edit }: { edit: (it: Item) => void }) {
@@ -48,7 +48,7 @@ export function Tasks({ edit }: { edit: (it: Item) => void }) {
       <div class={`line task-row ${t.done ? 'done' : ''}`}>
         <button class="check-btn" disabled={readOnly} onClick={() => toggle(t)} aria-label={t.done ? 'wieder offen' : 'erledigt'}>{t.done && <Ic n="check" size={16} sw={3} />}</button>
         <span class="grow" onClick={() => edit(t)}>{t.title}{t.every && <small class="muted"> <Ic n="repeat" size={12} /> {EVERY_LABEL[t.every]}</small>}{t.lead && <small class="muted"> <Ic n="bell" size={12} /> {LEAD_LABEL[t.lead]} vorher</small>}{t.ask?.state === 'open' && <> <span class="asked">angefragt</span></>}{t.note && <small class="task-note">{t.note}</small>}</span>
-        {t.owner && <PersonTag p={t.owner} />}
+        {t.owner && <OwnerTags it={t} />}
         {t.lead && !t.done && t.start >= t0 ? (
           <span class="due">{isDormant(t, t0) ? `ab ${fmtShort(remindFrom(t.start, t.lead))}${remindFrom(t.start, t.lead).slice(0, 4)} · ` : `noch ${diff(t0, t.start)} Tg. · `}{fmt(t.start)}</span>
         ) : (

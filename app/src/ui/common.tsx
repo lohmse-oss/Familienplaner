@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Coverage, ParentStatus } from '../core/calendar';
 import { fmt, maskDateDigits, parseUserDate } from '../core/dates';
-import { ALL, PERSONS, type Item, type PersonId } from '../core/types';
+import { ALL, ownersOf, PERSONS, type Item, type PersonId } from '../core/types';
 import { haptic } from '../haptics';
 import { toggleTask, updateSettings, useStore } from '../store';
 import { Ic } from './icons';
@@ -47,6 +47,8 @@ export const PersonTag = ({ p }: { p: PersonId }) => (
     {PERSONS[p].name}
   </span>
 );
+/** Alle Zuständigen als Namens-Etiketten (ein oder mehrere). */
+export const OwnerTags = ({ it }: { it: Pick<Item, 'owner' | 'owners'> }) => <>{ownersOf(it).map((p) => <PersonTag key={p} p={p} />)}</>;
 
 export function Pill({ coverage }: { coverage: Coverage }) {
   if (coverage === 'none') return null;
@@ -221,8 +223,10 @@ export function Sheet(props: { title: string; onClose: () => void; children: Com
  * Text eines Listeneintrags (Einkauf, Checkliste) – antippen = onTap (z. B. abhaken), lange drücken oder der
  * Stift-Knopf (edit = true von außen) = Text direkt in der Zeile ändern. Enter/Fokusverlust speichert, Esc bricht ab.
  */
-export function EditableText({ text, onTap, onSave, disabled, editing, setEditing }: {
+export function EditableText({ text, display, extra, onTap, onSave, disabled, editing, setEditing }: {
   text: string;
+  display?: ComponentChildren; // Darstellung außerhalb des Bearbeitens (Standard: text)
+  extra?: ComponentChildren; // zusätzliche Felder beim Bearbeiten (z. B. Gang-Auswahl) – Fokuswechsel dorthin schließt nicht
   onTap?: () => void;
   onSave: (t: string) => void;
   disabled?: boolean;
@@ -257,18 +261,22 @@ export function EditableText({ text, onTap, onSave, disabled, editing, setEditin
   };
   if (editing)
     return (
-      <form class="grow inline-edit" onSubmit={(e) => { e.preventDefault(); commit(); }}>
+      <form
+        class="grow inline-edit"
+        onSubmit={(e) => { e.preventDefault(); commit(); }}
+        onFocusOut={(e) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) commit(); }}
+      >
         <input
           type="text"
           value={val}
           ref={input}
           onInput={(e) => setVal((e.target as HTMLInputElement).value)}
-          onBlur={commit}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); closed.current = true; setEditing(false); } }}
           enterkeyhint="done"
           autocomplete="off"
           aria-label="Text ändern"
         />
+        {extra}
       </form>
     );
   return (
@@ -295,7 +303,7 @@ export function EditableText({ text, onTap, onSave, disabled, editing, setEditin
         onTap?.();
       }}
     >
-      {text}
+      {display ?? text}
     </span>
   );
 }

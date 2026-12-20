@@ -1,10 +1,11 @@
 import type { Calendar, Coverage, DayInfo } from './calendar';
 import { addDays, ageOn, dow, fmtShort, WD } from './dates';
-import { MODE_LABEL, PARENTS, PERSONS, type Item, type Kind, type PersonId } from './types';
+import { MODE_LABEL, ownerNames, PARENTS, PERSONS, type Item, type Kind, type PersonId } from './types';
 import { isDormant } from './recur';
 import { dayTag, evText, needsOwner, timeOn } from './calendar';
 import { mealOn } from './meals';
 import { agenda, weekWindow } from './agenda';
+import { shopText } from './shop';
 
 export type WidgetStyle = 'dark' | 'light' | 'glass' | 'transparent';
 
@@ -88,7 +89,7 @@ function dayEntries(d: DayInfo): WidgetEntry[] {
   for (const n of d.info)
     out.push({ date: d.date, time: timeOn(n, d.date) ?? '', title: n.title || 'Event', detail: [n.away ? 'auswärts' : '', dayTag(n, d.date), n.place].filter(Boolean).join(' · '), kind: 'info', color: col(n.persons[0]) });
   for (const t of d.tasks.filter((t) => !t.done))
-    out.push({ date: d.date, time: '', title: t.title || 'Aufgabe', detail: t.owner ? PERSONS[t.owner].name : '', kind: 'task', color: col(t.owner) });
+    out.push({ date: d.date, time: '', title: t.title || 'Aufgabe', detail: ownerNames(t), kind: 'task', color: col(t.owner) });
   for (const b of d.birthdays) {
     const age = ageOn(b.start, d.date);
     out.push({ date: d.date, time: '', title: b.title || 'Geburtstag', detail: age >= 0 ? `${age} Jahre` : '', kind: 'birthday', color: '' });
@@ -130,11 +131,11 @@ function homeDay(cal: Calendar, date: string, todayStr: string): WidgetHomeDay {
     const t = timeOn(e, date);
     const tag = dayTag(e, date);
     const persons = e.persons.length ? ` · ${names(e.persons)}` : '';
-    const owner = e.owner ? ` (${PERSONS[e.owner].name})` : needsOwner(e) ? ' (offen)' : '';
+    const owner = e.owner ? ` (${ownerNames(e)})` : needsOwner(e) ? ' (offen)' : '';
     lines.push({ text: `${t ?? '·'} ${e.title ?? 'Termin'}${tag ? ` · ${tag}` : ''}${persons}${owner}`, alert: !e.owner && needsOwner(e) });
   }
   for (const i of d.info) lines.push({ text: `${evText(i, date)}${i.away ? ' (auswärts)' : ''}` });
-  for (const t of d.tasks.filter((x) => !x.done)) lines.push({ text: `Aufgabe: ${t.title ?? ''}${t.owner ? ` (${PERSONS[t.owner].name})` : ''}` }); // überfällig zeigt die Zusammenfassungszeile
+  for (const t of d.tasks.filter((x) => !x.done)) lines.push({ text: `Aufgabe: ${t.title ?? ''}${t.owner ? ` (${ownerNames(t)})` : ''}` }); // überfällig zeigt die Zusammenfassungszeile
   for (const b of d.birthdays) lines.push({ text: `Geburtstag: ${b.title ?? ''}` });
   if (!lines.length) lines.push({ text: `${isToday ? 'Heute' : 'Morgen'} nichts Besonderes.` });
   return { date, head, who, whoNote, cov: d.coverage, lines: lines.slice(0, HOME_LINE_CAP) };
@@ -159,7 +160,7 @@ export function buildWidgetData(cal: Calendar, today: string, now: Date, style: 
     .filter((i) => i.kind === 'shop' && !i.done)
     .sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0))
     .slice(0, 40)
-    .map((i) => i.title ?? '');
+    .map((i) => shopText(i));
   const taskList = [...tasks]
     .sort((a, b) => a.start.localeCompare(b.start))
     .slice(0, 25)

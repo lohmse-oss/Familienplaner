@@ -1,5 +1,6 @@
+import { useState } from 'preact/hooks';
 import { useUiState } from '../resume';
-import { ALL, CHILDREN, EVERY_LABEL, LEAD_LABEL, MODE_LABEL, PARENTS, PERSONS, RECUR_LABEL, SUB_LABEL, type EventSub, type Every, type Item, type Lead, type Kind, type Mode, type PersonId, type Recur } from '../core/types';
+import { ALL, CHILDREN, EVERY_LABEL, LEAD_LABEL, MODE_LABEL, ownersOf, PARENTS, PERSONS, withOwners, RECUR_LABEL, SUB_LABEL, type EventSub, type Every, type Item, type Lead, type Kind, type Mode, type PersonId, type Recur } from '../core/types';
 import { EMAIL_RE } from '../core/invite';
 import { sendInviteNotice } from '../invite';
 import { deleteItem, newId, saveItem, useStore, withUndo } from '../store';
@@ -39,6 +40,22 @@ const CARE_PRESETS: { label: string; child?: PersonId }[] = [
   { label: 'Sonstiges' },
 ];
 
+/** „Wer kümmert sich?“ mit Mehrfachauswahl (z. B. beide Eltern); „offen“ setzt zurück. */
+function OwnerChips({ d, set, open }: { d: Item; set: (p: Partial<Item>) => void; open: string }) {
+  const cur = ownersOf(d);
+  return (
+    <>
+      <Chips<string>
+        multi
+        options={[...personOpts(PARENTS), { value: '', label: open }]}
+        value={cur.length ? cur : ['']}
+        onChange={(v) => set(withOwners(v.includes('') && cur.length ? [] : (v.filter(Boolean) as PersonId[])))}
+      />
+      {cur.length > 1 && <p class="hint">Mehrere zuständig – ein Hinweis „nicht vor Ort“ kommt nur, wenn keiner von euch da ist.</p>}
+    </>
+  );
+}
+
 export function KindPicker({ onPick, onClose, onShop }: { onPick: (k: Kind) => void; onClose: () => void; onShop: () => void }) {
   return (
     <Sheet title="Neuer Eintrag" onClose={onClose}>
@@ -58,7 +75,7 @@ export function KindPicker({ onPick, onClose, onShop }: { onPick: (k: Kind) => v
   );
 }
 
-export function EditSheet({ initial, onClose }: { initial: Partial<Item> & { kind: Kind }; onClose: () => void }) {
+export function EditSheet({ initial, onClose, onCopy }: { initial: Partial<Item> & { kind: Kind }; onClose: () => void; onCopy?: (copy: Partial<Item> & { kind: Kind }) => void }) {
   const { settings, readOnly } = useStore();
   const isNew = !initial.id;
   const k = initial.kind;
@@ -84,14 +101,14 @@ export function EditSheet({ initial, onClose }: { initial: Partial<Item> & { kin
   const me = settings.me;
   const partner = PARENTS.find((p) => p !== me);
   const a = d.ask;
-  const pending = a && a.at !== initial.ask?.at; // noch nicht gespeichert
+  const pending = a && (isNew || a.at !== initial.ask?.at); // noch nicht gespeichert (Kopie mit Anfrage: erst beim Speichern)
   const askBox = PARENTS.includes(me) && partner && !readOnly ? (
     <div class="ask-box">
       {a?.state === 'open' && a.to === me ? (
         <>
           <span class="grow"><b>{PERSONS[a.from].name}</b> fragt, ob du übernimmst.</span>
           <button type="button" class="btn small" onClick={() => set({ ask: { ...a, state: 'declined', at: Date.now() } })}>Ablehnen</button>
-          <button type="button" class="btn small primary" onClick={() => set({ owner: me, ask: { ...a, state: 'accepted', at: Date.now() } })}>Zusagen</button>
+          <button type="button" class="btn small primary" onClick={() => set({ ...withOwners([me]), ask: { ...a, state: 'accepted', at: Date.now() } })}>Zusagen</button>
         </>
       ) : a?.state === 'open' && a.from === me ? (
         <>
@@ -101,7 +118,7 @@ export function EditSheet({ initial, onClose }: { initial: Partial<Item> & { kin
       ) : (
         <>
           {a && a.state !== 'open' && <span class="grow muted small">{PERSONS[a.to].name} hat {a.state === 'accepted' ? 'zugesagt' : 'abgelehnt'}{pending ? ' (wird mit „Speichern“ gesendet)' : ''}.</span>}
-          {d.owner !== partner && !pending && (
+          {!ownersOf(d).includes(partner) && !pending && (
             <button type="button" class="btn small" onClick={() => set({ ask: { from: me, to: partner, state: 'open', at: Date.now() } })}><Ic n="send" size={14} /> {PERSONS[partner].name} um Übernahme bitten</button>
           )}
         </>
@@ -153,6 +170,17 @@ export function EditSheet({ initial, onClose }: { initial: Partial<Item> & { kin
     withUndo(label, () => { saveItem(out); if (cover) saveItem(cover); }, `${describeChange({ ...out, updated: 0 })?.text}${cover ? ` · Betreuung durch ${cover.title}` : ''}`);
     if (k === 'event' && inviteTo.trim()) sendInviteNotice(out, inviteTo); // Termineinladung an die eingetragene E-Mail-Adresse
     onClose();
+  };
+  // Kopieren: z. B. Elternabend für das zweite Kind, Arzttermin für den Partner. Ungespeicherte Änderungen am Original werden vorher gesichert.
+  const [orig] = useState(() => JSON.stringify(d));
+  const copy = (forPartner: boolean) => {
+    if (!onCopy) return;
+    if (valid && JSON.stringify(d) !== orig) save();
+    const { id: _id, updated: _u, by: _b, created: _c, done: _d, ask: _a, deleted: _x, ...rest } = d;
+    onCopy({
+      ...rest,
+      ...(forPartner && partner ? { ...withOwners([]), ask: { from: me, to: partner, state: 'open' as const, at: Date.now() } } : {}),
+    });
   };
   const remove = () => {
     withUndo(`${what} gelöscht`, () => deleteItem(d.id), describeChange({ ...d, updated: 0 })?.text);
@@ -208,7 +236,8 @@ export function EditSheet({ initial, onClose }: { initial: Partial<Item> & { kin
           </>
         )}
 
-        {k === 'cover' && (
+        {k === 'cover' && d.ignore && <p class="hint">Betreuungsbedarf in diesem Zeitraum wird bewusst ignoriert (keine Ampel, kein Achtung-Hinweis). Löschen = wieder prüfen.</p>}
+        {k === 'cover' && !d.ignore && (
           <>
             <label>Wer übernimmt?</label>
             <input type="text" placeholder="z. B. Oma, Nachbarin" value={d.title ?? ''} onInput={(e) => set({ title: (e.target as HTMLInputElement).value })} />
@@ -228,7 +257,7 @@ export function EditSheet({ initial, onClose }: { initial: Partial<Item> & { kin
             {d.sub !== 'schule' && (
               <>
                 <label>Wer kümmert sich?</label>
-                <Chips<string> options={[...personOpts(PARENTS), { value: '', label: 'noch offen' }]} value={[d.owner ?? '']} onChange={(v) => set({ owner: (v[0] || null) as PersonId | null })} />
+                <OwnerChips d={d} set={set} open="noch offen" />
                 {askBox}
               </>
             )}
@@ -269,7 +298,7 @@ export function EditSheet({ initial, onClose }: { initial: Partial<Item> & { kin
             <label>Aufgabe</label>
             <input type="text" placeholder="z. B. Geschenk besorgen" value={d.title ?? ''} onInput={(e) => set({ title: (e.target as HTMLInputElement).value })} />
             <label>Zuständig</label>
-            <Chips<string> options={[...personOpts(PARENTS), { value: '', label: 'offen' }]} value={[d.owner ?? '']} onChange={(v) => set({ owner: (v[0] || null) as PersonId | null })} />
+            <OwnerChips d={d} set={set} open="offen" />
             {askBox}
             <label>Wiederholung</label>
             <Chips<string>
@@ -390,6 +419,14 @@ export function EditSheet({ initial, onClose }: { initial: Partial<Item> & { kin
         )}
       </div>
 
+      {!isNew && !readOnly && onCopy && ['event', 'task', 'info', 'care', 'presence'].includes(k) && (
+        <div class="actions wrap copy-row">
+          <button type="button" class="btn small" onClick={() => copy(false)}><Ic n="copy" size={14} /> Kopie anlegen</button>
+          {(k === 'event' || k === 'task') && partner && PARENTS.includes(me) && (
+            <button type="button" class="btn small" onClick={() => copy(true)}><Ic n="send" size={14} /> Kopie für {PERSONS[partner].name} (mit Übernahme-Anfrage)</button>
+          )}
+        </div>
+      )}
       {!isNew && d.by && <p class="hint">Zuletzt geändert von {PERSONS[d.by].name}</p>}
     </Sheet>
   );

@@ -7,7 +7,7 @@ import type { Layers } from '../core/layers';
 import { ALL, PARENTS, PERSONS, type Item, type Kind, type Mode, type PersonId } from '../core/types';
 import { haptic } from '../haptics';
 import { setPresenceRange, updateSettings, useStore } from '../store';
-import { Chips, Dot, PersonTag, Pill, STATUS_LABEL } from './common';
+import { Chips, Dot, OwnerTags, Pill, STATUS_LABEL } from './common';
 import { DayContent } from './DayContent';
 import { Details } from './Details';
 import { Ic, StatusIc } from './icons';
@@ -299,13 +299,13 @@ function AgendaDay({ d, c, today: t, openDay, edit }: { d: DayInfo; c: ReturnTyp
           <div class="ag-line" onClick={() => edit(e)}>
             <span class="time">{timeOn(e, d.date) ?? '·'}</span>
             <span class="grow">{e.title}{dayTag(e, d.date) && <small class="muted"> · {dayTag(e, d.date)}</small>}{e.persons.map((p) => <Dot key={p} p={p} />)}</span>
-            {e.ask?.state === 'open' ? <span class="asked">angefragt</span> : null}{e.owner ? <PersonTag p={e.owner} /> : needsOwner(e) ? <span class="open">offen</span> : null}
+            {e.ask?.state === 'open' ? <span class="asked">angefragt</span> : null}{e.owner ? <OwnerTags it={e} /> : needsOwner(e) ? <span class="open">offen</span> : null}
           </div>
           <Details it={e} />
         </div>
       ))}
       {c.info.map((i) => <div key={i.id} class="ag-line info" onClick={() => edit(i)}><Ic n={i.away ? 'luggage' : 'ticket'} size={16} /> {evText(i, d.date)}{i.away && <small class="muted"> · auswärts</small>}</div>)}
-      {c.tasks.map((x) => <div key={x.id} class={`ag-line ${x.done ? 'done' : ''}`} onClick={() => edit(x)}><Ic n="tasks" size={16} /> {x.title}{x.owner ? <PersonTag p={x.owner} /> : null}</div>)}
+      {c.tasks.map((x) => <div key={x.id} class={`ag-line ${x.done ? 'done' : ''}`} onClick={() => edit(x)}><Ic n="tasks" size={16} /> {x.title}{x.owner ? <OwnerTags it={x} /> : null}</div>)}
       {c.birthdays.map((b) => {
         const age = ageOn(b.start, d.date);
         return <div key={b.id} class="ag-line" onClick={() => edit(b)}><Ic n="cake" size={16} /> {b.title}{age >= 0 ? ` · ${age} J.` : ''}</div>;

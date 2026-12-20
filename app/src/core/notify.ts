@@ -2,7 +2,7 @@ import { evText, isMultiDay, needsOwner, type Calendar, type DayInfo } from './c
 import { addDays, fmt as fmtDate, fmtDays, fmtRange, isoWeek, range, WD, dow } from './dates';
 import { remindFrom } from './recur';
 import { budget } from './report';
-import { PARENTS, PERSONS } from './types';
+import { ownerNames, PARENTS, PERSONS } from './types';
 
 export interface Notice {
   at: Date;
@@ -80,7 +80,7 @@ export function describeDay(d: DayInfo): string[] {
   if (d.holiday) out.push(d.holiday);
   for (const e of d.events) {
     const who = e.persons.map(name).join('/');
-    const owner = e.owner ? `, ${name(e.owner)} kümmert sich` : needsOwner(e) ? ', ⚠ noch niemand zuständig' : '';
+    const owner = e.owner ? `, ${ownerNames(e)} kümmer${e.owners && e.owners.length > 1 ? 'n' : 't'} sich` : needsOwner(e) ? ', ⚠ noch niemand zuständig' : '';
     out.push(`${evText(e, d.date)}${who ? ` (${who})` : ''}${owner}`);
   }
   for (const n of d.needs) out.push(`${name(n.child)}: ${n.reason}`);
@@ -110,7 +110,7 @@ export function buildNotices(cal: Calendar, now: Date, today: string, cats: Noti
     if (cats.events) for (const e of d.events) {
       if (isMultiDay(e) && date !== e.start) continue; // mehrtägig: nur vor dem ersten Tag erinnern
       const who = e.persons.map(name).join('/');
-      const warn = needsOwner(e) && !e.owner ? ' – ⚠ noch niemand zuständig' : e.owner ? ` – ${name(e.owner)} kümmert sich` : '';
+      const warn = needsOwner(e) && !e.owner ? ' – ⚠ noch niemand zuständig' : e.owner ? ` – ${ownerNames(e)} kümmer${e.owners && e.owners.length > 1 ? 'n' : 't'} sich` : '';
       const label = `${e.title ?? 'Termin'}${who ? ` (${who})` : ''}${warn}`;
       const evLead = prefs.lead.events;
       const ld = leadDays(evLead);
@@ -125,13 +125,13 @@ export function buildNotices(cal: Calendar, now: Date, today: string, cats: Noti
     }
     if (cats.tasks) for (const t of d.tasks) if (!t.done) {
       const ld = leadDays(prefs.lead.tasks);
-      if (ld === 0) push(local(date, '08:00'), t.lead ? 'Frist läuft heute ab' : 'Aufgabe fällig', `${t.title}${t.owner ? ` (${name(t.owner)})` : ''}`);
-      else push(local(addDays(date, -ld), '18:00'), ld === 1 ? 'Morgen fällig' : `In ${ld} Tagen fällig`, `${t.title}${t.owner ? ` (${name(t.owner)})` : ''}`);
+      if (ld === 0) push(local(date, '08:00'), t.lead ? 'Frist läuft heute ab' : 'Aufgabe fällig', `${t.title}${t.owner ? ` (${ownerNames(t)})` : ''}`);
+      else push(local(addDays(date, -ld), '18:00'), ld === 1 ? 'Morgen fällig' : `In ${ld} Tagen fällig`, `${t.title}${t.owner ? ` (${ownerNames(t)})` : ''}`);
     }
     // überfällige offene Aufgaben: bei taskRepeat jeden Tag erneut melden, bis erledigt
     if (cats.tasks && prefs.taskRepeat) for (const t of cal.items) {
       if (t.kind !== 'task' || t.done || t.start >= date) continue;
-      push(local(date, '08:00'), t.lead ? 'Frist überfällig!' : 'Aufgabe überfällig!', `${t.title} – fällig seit ${fmtDate(t.start)}${t.owner ? ` (${name(t.owner)})` : ''}`);
+      push(local(date, '08:00'), t.lead ? 'Frist überfällig!' : 'Aufgabe überfällig!', `${t.title} – fällig seit ${fmtDate(t.start)}${t.owner ? ` (${ownerNames(t)})` : ''}`);
     }
     if (cats.birthdays) for (const b of d.birthdays) {
       const ld = leadDays(prefs.lead.birthdays);
@@ -144,13 +144,13 @@ export function buildNotices(cal: Calendar, now: Date, today: string, cats: Noti
   for (const t of cats.deadlines ? cal.items : []) {
     if (t.kind !== 'task' || t.done || !t.lead) continue;
     const from = remindFrom(t.start, t.lead);
-    if (from >= today && from <= end) push(local(from, '08:00'), 'Frist beachten', `${t.title}: läuft am ${fmtDate(t.start)} ab – jetzt kümmern${t.owner ? ` (${name(t.owner)})` : ''}`);
+    if (from >= today && from <= end) push(local(from, '08:00'), 'Frist beachten', `${t.title}: läuft am ${fmtDate(t.start)} ab – jetzt kümmern${t.owner ? ` (${ownerNames(t)})` : ''}`);
     // zusätzlich frühestens X Tage vor Ablauf melden
     const dld = leadDays(prefs.lead.deadlines);
     if (dld > 0) {
       const warnAt = addDays(t.start, -dld);
       if (warnAt >= today && warnAt <= end && warnAt !== from && warnAt !== t.start)
-        push(local(warnAt, '08:00'), dld === 1 ? 'Frist läuft morgen ab' : `Frist läuft in ${dld} Tagen ab`, `${t.title}: Ablauf ${fmtDate(t.start)}${t.owner ? ` (${name(t.owner)})` : ''}`);
+        push(local(warnAt, '08:00'), dld === 1 ? 'Frist läuft morgen ab' : `Frist läuft in ${dld} Tagen ab`, `${t.title}: Ablauf ${fmtDate(t.start)}${t.owner ? ` (${ownerNames(t)})` : ''}`);
     }
   }
 

@@ -1,6 +1,6 @@
 import { describeChange } from './describe';
 import { addDays, fmtShort } from './dates';
-import { PERSONS, SUB_LABEL, type Item, type Kind } from './types';
+import { ownerNames, PERSONS, SUB_LABEL, type Item, type Kind } from './types';
 
 export interface Hit {
   item: Item;
@@ -59,7 +59,7 @@ export function search(items: Item[], query: string, today: string, limit = 40, 
     const hay = [
       it.title, it.note, it.place, it.contact, it.link,
       ...it.persons.map((p) => PERSONS[p].name),
-      it.owner ? PERSONS[it.owner].name : '',
+      ownerNames(it),
       it.mode ? MODE_WORDS[it.mode] : '',
       it.sub ? SUB_LABEL[it.sub] : '',
       it.kind === 'list' && it.shopList ? 'einkauf einkaufsliste' : KIND_WORDS[it.kind],

@@ -2,15 +2,15 @@ import { addDays, diff, dow, fmt, fmtShort, range, today, WD, WD_LONG } from '..
 import { dayTag, evText, needsOwner, timeOn, type DayInfo } from '../core/calendar';
 import { agenda, weekWindow } from '../core/agenda';
 import { nextGap } from '../core/gaps';
-import { PARENTS, PERSONS, type Item, type PersonId } from '../core/types';
+import { ownersOf, PARENTS, PERSONS, type Item, type PersonId } from '../core/types';
 import { isDueSoon } from '../core/recur';
 import { mealOn } from '../core/meals';
 import { Fragment } from 'preact';
 import { useRef, useState } from 'preact/hooks';
 import type { CalView, Tab } from '../nav';
-import { answerAsk, useStore } from '../store';
+import { answerAsk, ignoreCare, useStore } from '../store';
 import { describeChange, verbOf } from '../core/describe';
-import { Dot, PersonTag, Pill, Sheet, STATUS_LABEL, TaskCheck } from './common';
+import { Dot, OwnerTags, Pill, Sheet, STATUS_LABEL, TaskCheck } from './common';
 import { Ic, StatusIc } from './icons';
 
 const ago = (ms: number) => {
@@ -63,7 +63,7 @@ function DayLines({ d, date, items, go }: { d: DayInfo; date: string; items: Ite
         <div key={e.id} class="line">
           <span class="time">{timeOn(e, date) ?? '·'}</span>
           <span class="grow">{e.title}{dayTag(e, date) && <small class="muted"> · {dayTag(e, date)}</small>}</span>
-          {e.owner ? <PersonTag p={e.owner} /> : needsOwner(e) ? <span class="open">offen</span> : null}
+          {e.owner ? <OwnerTags it={e} /> : needsOwner(e) ? <span class="open">offen</span> : null}
         </div>
       ))}
       {d.cover.map((c) => <div key={c.id} class="line cover"><Ic n="hand" size={16} /> Betreuung durch {c.title || 'Dritte'}</div>)}
@@ -214,8 +214,8 @@ export function Home({ go, goView, openDay, edit }: { go: (t: Tab) => void; goVi
                   {days.map((d) => {
                     const dd = cal.day(d);
                     // Familien-Einträge (ohne Zuständigen/Personen) zählen für beide Eltern
-                    const evs = L.events ? dd.events.filter((e) => e.owner === p || e.persons.includes(p) || (!e.owner && e.persons.length === 0)).length : 0;
-                    const tks = L.tasks ? dd.tasks.filter((x) => !x.done && (x.owner === p || !x.owner)).length : 0;
+                    const evs = L.events ? dd.events.filter((e) => ownersOf(e).includes(p) || e.persons.includes(p) || (!e.owner && e.persons.length === 0)).length : 0;
+                    const tks = L.tasks ? dd.tasks.filter((x) => !x.done && (ownersOf(x).includes(p) || !x.owner)).length : 0;
                     const inf = L.events ? dd.info.filter((i) => i.persons.includes(p) || i.persons.length === 0).length : 0;
                     return (
                       <button key={d} class="cell" title={`${PERSONS[p].name}, ${WD_LONG[dow(d)]}, ${fmt(d)} – 4 Segmente wie das App-Icon`} onClick={() => openDay(d)}>
@@ -247,7 +247,9 @@ export function Home({ go, goView, openDay, edit }: { go: (t: Tab) => void; goVi
         <Sheet title="Achtung" onClose={() => setPop(null)}>
           {gap && (
             <div class="line link-row need" onClick={() => { setPop(null); goView('vacation'); }}>
-              <span class="grow"><i class="lamp lamp-gap" /> Betreuung offen {fmtShort(gap.start)}–{fmtShort(gap.end)}: {gap.who} ({gap.why})</span><Ic n="right" size={16} />
+              <span class="grow"><i class="lamp lamp-gap" /> Betreuung offen {fmtShort(gap.start)}–{fmtShort(gap.end)}: {gap.who} ({gap.why})</span>
+              {!readOnly && <button class="btn small" onClick={(e) => { e.stopPropagation(); ignoreCare(gap.children, gap.start, gap.end); setPop(null); }} title="Keine Betreuung nötig – nicht mehr als offen anzeigen">Ignorieren</button>}
+              <Ic n="right" size={16} />
             </div>
           )}
           {fristen.map((f) => (

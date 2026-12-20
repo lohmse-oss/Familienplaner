@@ -1,5 +1,5 @@
 import { dow, fmt, fmtShort, WD } from './dates';
-import { EVERY_LABEL, LEAD_LABEL, PERSONS, type Item, type PersonId } from './types';
+import { EVERY_LABEL, LEAD_LABEL, ownerNames, PERSONS, type Item, type PersonId } from './types';
 
 export type Verb = 'new' | 'edit' | 'del';
 
@@ -34,7 +34,7 @@ export function describeChange(it: Item): { verb: Verb; text: string } | null {
       text = `${t || 'Betreuungsbedarf'} (${names(it.persons)}), ${when}`;
       break;
     case 'cover':
-      text = `Betreuung durch ${t || 'Dritte'}, ${when}`;
+      text = it.ignore ? `Betreuung ignoriert (${names(it.persons)}), ${when}` : `Betreuung durch ${t || 'Dritte'}, ${when}`;
       break;
     case 'event':
       text = `${t || 'Termin'}${it.persons.length ? ` (${names(it.persons)})` : ''}, ${span(it.start, it.recur ? it.start : it.end)}${it.time ? `, ${it.time}${it.endTime ? `–${it.endTime}` : ''}` : ''}${it.place ? `, ${it.place}` : ''}`;
@@ -43,7 +43,7 @@ export function describeChange(it: Item): { verb: Verb; text: string } | null {
       text = `Event: ${t || '?'}, ${when}${it.away ? ' (auswärts)' : ''}${it.place ? `, ${it.place}` : ''}`;
       break;
     case 'task':
-      text = `${it.lead ? 'Frist' : 'Aufgabe'}: ${t || '?'}, ${it.lead ? 'läuft ab' : 'fällig'} ${span(it.start, it.start)}${it.owner ? ` (${PERSONS[it.owner].name})` : ''}`;
+      text = `${it.lead ? 'Frist' : 'Aufgabe'}: ${t || '?'}, ${it.lead ? 'läuft ab' : 'fällig'} ${span(it.start, it.start)}${it.owner ? ` (${ownerNames(it)})` : ''}`;
       break;
     case 'birthday':
       text = `Geburtstag: ${t || '?'}, ${fmtShort(it.start)}`;

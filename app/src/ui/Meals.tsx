@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useUiState } from '../resume';
 import { addDays, fmtDay, fmtShort, range, today } from '../core/dates';
-import { doneMeals, mealOn, nextFreeMealDay, poolMeals } from '../core/meals';
+import { doneMeals, ingredientsOf, mealOn, nextFreeMealDay, parseIngredients, poolMeals } from '../core/meals';
 import { PERSONS, type Item } from '../core/types';
 import { haptic } from '../haptics';
-import { addMeal, addMealToPool, batch, confirmMeal, deleteMeal, saveItem, setMealDate, swapMealEntries, sync, unconfirmMeal, useStore } from '../store';
+import { addManyToShop, addMeal, addMealToPool, batch, confirmMeal, deleteMeal, saveItem, setMealDate, swapMealEntries, sync, unconfirmMeal, useStore } from '../store';
 import { DateInput, Sheet } from './common';
 import { Ic } from './icons';
 
@@ -24,11 +24,30 @@ export function Meals() {
   const [showDone, setShowDone] = useState(false);
   const [showOv, setShowOv] = useState(true);
   const [daysN, setDaysN] = useState(7); // Übersicht: heute + 6 Tage, manuell erweiterbar
+  const [note, setNote] = useState('');
+  const [shopList, setShopList] = useUiState('meal.shopList', ''); // Ziel-Einkaufsliste ('' = Allgemeines)
+  const shopLists = items.filter((i) => i.kind === 'list' && i.shopList && !i.deleted).sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
+  const target = shopLists.some((l) => l.id === shopList) ? shopList : '';
+  const targetName = target ? shopLists.find((l) => l.id === target)?.title ?? '' : 'Allgemeines';
+  const flash = (m: string) => {
+    setNote(m);
+    setTimeout(() => setNote(''), 3500);
+  };
+  /** Zutaten auf die gewählte Einkaufsliste – mit Rückmeldung, was neu ist. */
+  const toShop = (list: string[], what: string) => {
+    if (!list.length) return flash(`Für ${what} sind noch keine Zutaten hinterlegt – Mahlzeit antippen und eintragen.`);
+    const { added, dup } = addManyToShop(list, target || undefined);
+    haptic('success');
+    flash(`${what}: ${added} Zutat${added === 1 ? '' : 'en'} auf „${targetName}“${dup ? ` · ${dup} stand${dup === 1 ? '' : 'en'} schon drauf` : ''}`);
+  };
 
   const pool = poolMeals(items);
   const done = doneMeals(items).filter((m) => m.start >= addDays(t0, -7)); // letzte Woche
   const ovDays = [...range(t0, addDays(t0, daysN - 1))];
   const allBooked = ovDays.every((d) => !!mealOn(items, d)); // „+1 Tag“ nur anzeigen, wenn alle Tage belegt
+  // „Zutaten einkaufen“: alle geplanten (nicht gegessenen) Mahlzeiten der Übersicht, Zutaten ohne Doppelte
+  const planned = ovDays.map((d) => mealOn(items, d)).filter((m): m is Item => !!m && !m.done);
+  const plannedIng = [...new Set(planned.flatMap((m) => ingredientsOf(m, items)))];
 
   // Solange die Liste offen ist, schneller abgleichen (beide planen parallel)
   useEffect(() => {
@@ -119,13 +138,29 @@ export function Meals() {
                 <span class="meal-date">{fmtDay(d)}</span>
                 <span class="grow">{m ? m.title : <span class="muted">nicht geplant</span>}</span>
                 {m?.done && <Ic n="check" size={16} class="muted" />}
+                {m && !m.done && !readOnly && ingredientsOf(m, items).length > 0 && (
+                  <button class="x-btn" onClick={(e) => { e.stopPropagation(); toShop(ingredientsOf(m, items), m.title ?? 'Mahlzeit'); }} aria-label="Zutaten auf die Einkaufsliste" title={`Zutaten auf die Einkaufsliste: ${ingredientsOf(m, items).join(', ')}`}><Ic n="cart" size={16} /></button>
+                )}
                 {!m && !readOnly && <Ic n="plus" size={15} class="muted" />}
               </div>
             );
           })}
           <div class="actions wrap">
+            {!readOnly && planned.length > 0 && (
+              <button class="btn small" disabled={!plannedIng.length} onClick={() => toShop(plannedIng, `${planned.length} Mahlzeit${planned.length === 1 ? '' : 'en'}`)} title={plannedIng.length ? plannedIng.join(', ') : 'Noch keine Zutaten hinterlegt'}>
+                <Ic n="cart" size={14} /> Zutaten einkaufen{plannedIng.length ? ` (${plannedIng.length})` : ''}
+              </button>
+            )}
+            {!readOnly && shopLists.length > 0 && (
+              <select class="cat-select inline" value={target} onChange={(e) => setShopList((e.target as HTMLSelectElement).value)} aria-label="Ziel-Einkaufsliste">
+                <option value="">→ Allgemeines</option>
+                {shopLists.map((l) => <option key={l.id} value={l.id}>→ {l.title}</option>)}
+              </select>
+            )}
+            <span class="grow" />
             {allBooked && daysN < 60 && <button class="btn small" onClick={() => setDaysN(daysN + 1)}>+1 Tag</button>}
           </div>
+          {note && <div class="hint">{note}</div>}
         </section>
       )}
 
@@ -178,21 +213,25 @@ export function Meals() {
         </>
       )}
 
-      {edit && <MealSheet key={edit.id} item={edit} onClose={() => setEdit(null)} onSwap={() => setSwapId(edit.id)} />}
+      {edit && <MealSheet key={edit.id} item={edit} onClose={() => setEdit(null)} onSwap={() => setSwapId(edit.id)} toShop={toShop} targetName={targetName} />}
     </div>
   );
 }
 
-/** Bearbeiten einer Mahlzeit: Titel/Tag ändern, tauschen oder löschen. */
-function MealSheet({ item, onClose, onSwap }: { item: Item; onClose: () => void; onSwap: () => void }) {
+/** Bearbeiten einer Mahlzeit: Titel/Tag/Zutaten ändern, Zutaten einkaufen, tauschen oder löschen. */
+function MealSheet({ item, onClose, onSwap, toShop, targetName }: { item: Item; onClose: () => void; onSwap: () => void; toShop: (l: string[], what: string) => void; targetName: string }) {
   const { readOnly, items } = useStore();
   const t0 = today();
   const [title, setTitle] = useState(item.title ?? '');
   const [date, setDate] = useState(item.pool ? nextFreeMealDay(items, t0) : item.start); // Pool-Eintrag landet default auf dem nächsten freien Tag (nicht heute)
-  const changed = title.trim() !== (item.title ?? '') || date !== item.start;
+  const known = ingredientsOf(item, items); // eigene oder vom letzten Mal (gleiches Gericht)
+  const [ing, setIng] = useState(known.join('\n'));
+  const ingList = parseIngredients(ing);
+  const ingChanged = ingList.join('\n') !== (item.ingredients ?? []).join('\n');
+  const changed = title.trim() !== (item.title ?? '') || date !== item.start || ingChanged;
   const save = () => {
     batch(() => {
-      if (title.trim() && title.trim() !== item.title) saveItem({ ...item, title: title.trim() });
+      if ((title.trim() && title.trim() !== item.title) || ingChanged) saveItem({ ...item, title: title.trim() || item.title, ingredients: ingList.length ? ingList : undefined });
       if (date !== item.start || item.pool) setMealDate(item.id, date);
     });
     haptic('success');
@@ -209,6 +248,17 @@ function MealSheet({ item, onClose, onSwap }: { item: Item; onClose: () => void;
         <input type="text" value={title} onInput={(e) => setTitle((e.target as HTMLInputElement).value)} placeholder="z. B. Nudeln mit Tomatensoße" disabled={readOnly} />
         <label>Tag</label>
         <DateInput value={date} onChange={setDate} ariaLabel="Tag" />
+        <label>Zutaten (eine pro Zeile oder mit Komma, Mengen erlaubt: „500 g Hack“)</label>
+        <textarea rows={4} value={ing} disabled={readOnly} placeholder={'z. B.\n500 g Spaghetti\n400 g Hackfleisch\n2 Dosen Tomaten'} onInput={(e) => setIng((e.target as HTMLTextAreaElement).value)} />
+        {!item.ingredients?.length && known.length > 0 && <p class="hint">Vom letzten Mal übernommen – „Speichern“ merkt sie für diese Mahlzeit.</p>}
+        {!readOnly && (
+          <div class="actions wrap">
+            <button class="btn small" disabled={!ingList.length} onClick={() => {
+              if (ingChanged) saveItem({ ...item, ingredients: ingList });
+              toShop(ingList, item.title ?? 'Mahlzeit');
+            }}><Ic n="cart" size={14} /> Zutaten auf „{targetName}“</button>
+          </div>
+        )}
         {!readOnly && !item.done && (
           <div class="actions wrap">
             <button class="btn small" onClick={() => { onSwap(); onClose(); }}><Ic n="swap" size={14} /> Tauschen mit …</button>

@@ -1,5 +1,5 @@
 import { addDays, diff, dow, isWeekend, range } from './dates';
-import { CHILDREN, isCalendarKind, PARENTS, type HolidayData, type Item, type Mode, type PersonId } from './types';
+import { CHILDREN, isCalendarKind, ownersOf, PARENTS, type HolidayData, type Item, type Mode, type PersonId } from './types';
 
 export type ParentStatus = 'free' | 'office' | 'homeoffice' | 'vacation' | 'trip';
 export type Coverage = 'none' | 'ok' | 'maybe' | 'gap';
@@ -23,6 +23,8 @@ export interface DayInfo {
   workday: boolean; // Mo–Fr und kein Feiertag
   parents: Record<string, ParentState>;
   needs: CareNeed[]; // Kinder, die betreut werden müssen
+  ignored: CareNeed[]; // Betreuungsbedarf, den ihr bewusst ignoriert (cover mit ignore) – keine Ampel, kein Hinweis
+  ignoredBy: Item[]; // die zugehörigen Ignorieren-Einträge (zum Zurücknehmen)
   cover: Item[]; // Betreuung durch Dritte
   family: PersonId[]; // Kinder, die mit im (Familien-)Urlaub sind
   coverage: Coverage;
@@ -126,7 +128,7 @@ export function buildCalendar(allItems: Item[], hd: HolidayData): Calendar {
     const withFamily = new Set<PersonId>();
     for (const it of of('presence')) for (const c of CHILDREN) if (it.persons.includes(c)) withFamily.add(c);
 
-    const needs: CareNeed[] = [];
+    let needs: CareNeed[] = [];
     if (workday) {
       const sch = school.get(date);
       if (sch && !withFamily.has('ida')) needs.push({ child: 'ida', reason: sch.join(', ') });
@@ -135,8 +137,15 @@ export function buildCalendar(allItems: Item[], hd: HolidayData): Calendar {
           if (CHILDREN.includes(c) && !withFamily.has(c)) needs.push({ child: c, reason: it.title || 'Betreuungsbedarf' });
     }
 
+    // Bewusst ignorierte Phasen (z. B. „Ferien regeln wir spontan“): Bedarf wandert nach ignored
+    const ign = of('cover').filter((c) => c.ignore);
+    const hit = (child: PersonId) => ign.filter((c) => !c.persons.length || c.persons.includes(child));
+    const ignored = needs.filter((n) => hit(n.child).length);
+    const ignoredBy = ign.filter((c) => ignored.some((n) => !c.persons.length || c.persons.includes(n.child)));
+    needs = needs.filter((n) => !hit(n.child).length);
+
     const needing = new Set(needs.map((n) => n.child));
-    const cover = of('cover').filter((c) => !c.persons.length || c.persons.some((p) => needing.has(p)));
+    const cover = of('cover').filter((c) => !c.ignore && (!c.persons.length || c.persons.some((p) => needing.has(p))));
 
     let coverage: Coverage = 'none';
     if (needing.size) {
@@ -149,7 +158,8 @@ export function buildCalendar(allItems: Item[], hd: HolidayData): Calendar {
     const events = of('event').sort((a, b) => (timeOn(a, date) ?? '').localeCompare(timeOn(b, date) ?? ''));
     const warnings: string[] = [];
     for (const e of events) {
-      if (e.owner && parents[e.owner]?.away) warnings.push(`${e.title || 'Termin'}: ${nameOf(e.owner)} ist nicht vor Ort`);
+      const os = ownersOf(e); // bei mehreren Zuständigen nur warnen, wenn keiner vor Ort ist
+      if (os.length && os.every((o) => parents[o]?.away)) warnings.push(`${e.title || 'Termin'}: ${os.map(nameOf).join(' & ')} ${os.length > 1 ? 'sind' : 'ist'} nicht vor Ort`);
     }
 
     const md = date.slice(5);
@@ -161,6 +171,8 @@ export function buildCalendar(allItems: Item[], hd: HolidayData): Calendar {
       workday,
       parents,
       needs,
+      ignored,
+      ignoredBy,
       cover,
       family: [...withFamily],
       coverage,
