@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'preact/hooks';
 import { useUiState } from '../resume';
 import { fmt, today } from '../core/dates';
+import { isNoteItem } from '../core/notes';
 import { hitDateLabel, parseDateQuery, search } from '../core/search';
 import type { CalView, Tab } from '../nav';
 import { useStore } from '../store';
@@ -20,6 +21,7 @@ const GOTO: { label: string; icon: IconName; tab: Tab; view?: CalView }[] = [
   { label: 'Mahlzeiten', icon: 'meal', tab: 'meals' },
   { label: 'Aufgaben', icon: 'tasks', tab: 'tasks' },
   { label: 'Geburtstage', icon: 'cake', tab: 'birthdays' },
+  { label: 'Notizen', icon: 'note', tab: 'notes' },
   { label: 'Checklisten', icon: 'listcheck', tab: 'lists' },
   { label: 'Infomappe', icon: 'folder', tab: 'facts' },
   { label: 'Einstellungen', icon: 'settings', tab: 'settings' },
@@ -49,7 +51,7 @@ export function SearchSheet({ onClose, onDay, onGo }: { onClose: () => void; onD
         <>
           <h3 class="section">Gehe zu</h3>
           <div class="chips">
-            {GOTO.map((g) => <button key={g.label} class="chip" onClick={() => pick(() => onGo(g.tab, g.view))}><Ic n={g.icon} size={15} /> {g.label}</button>)}
+            {GOTO.filter((g) => !(readOnly && g.tab === 'notes')).map((g) => <button key={g.label} class="chip" onClick={() => pick(() => onGo(g.tab, g.view))}><Ic n={g.icon} size={15} /> {g.label}</button>)}
           </div>
           <p class="hint">Tipp: Ein Datum wie „14.7.“ oder „3.11.2027“ springt direkt zum Tag, „urlaub“, „arzt“ oder ein Name sucht in allen Einträgen.</p>
         </>
@@ -65,8 +67,8 @@ export function SearchSheet({ onClose, onDay, onGo }: { onClose: () => void; onD
 
       {q.trim() && !hits.length && !jump && <div class="empty"><Ic n="search" size={24} /><br />Nichts gefunden für „{q.trim()}“.</div>}
       {hits.map((h) => (
-        <div key={h.item.id} class="line link-row hit" onClick={() => pick(() => (h.kind === 'shop' || (h.kind === 'list' && h.item.shopList) ? onGo('shop') : h.kind === 'meal' ? onGo('meals') : h.kind === 'list' || h.kind === 'check' ? onGo('lists') : h.kind === 'fact' ? onGo('facts') : onDay(h.date)))}>
-          <Ic n={KIND_ICON[h.kind] ?? 'info'} class="muted" />
+        <div key={h.item.id} class="line link-row hit" onClick={() => pick(() => (h.kind === 'shop' || (h.kind === 'list' && h.item.shopList) ? onGo('shop') : h.kind === 'meal' ? onGo('meals') : isNoteItem(h.item, items) ? onGo('notes') : h.kind === 'list' || h.kind === 'check' ? onGo('lists') : h.kind === 'fact' ? onGo('facts') : onDay(h.date)))}>
+          <Ic n={isNoteItem(h.item, items) ? 'note' : KIND_ICON[h.kind] ?? 'info'} class="muted" />
           <span class="grow">{h.text}</span>
           <span class="muted small">{hitDateLabel(h)}</span>
         </div>

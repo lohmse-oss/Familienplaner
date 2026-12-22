@@ -4,8 +4,9 @@ import { MODE_LABEL, ownerNames, PARENTS, PERSONS, type Item, type Kind, type Pe
 import { isDormant } from './recur';
 import { dayTag, evText, needsOwner, timeOn } from './calendar';
 import { mealOn } from './meals';
-import { agenda, weekWindow } from './agenda';
+import { agenda, weekWindow, type AgendaIcon } from './agenda';
 import { shopText } from './shop';
+import { openNoteCount } from './notes';
 
 export type WidgetStyle = 'dark' | 'light' | 'glass' | 'transparent';
 
@@ -32,6 +33,7 @@ export interface WidgetData {
   days: WidgetDay[]; // heute + nächste Tage – das Widget zeigt ab dem heutigen Eintrag drei Tage (rollierend)
   entries: WidgetEntry[]; // alle Einträge der nächsten Tage, chronologisch (für Android Auto); ganztägige zuerst
   shopN: number; // offene Artikel der Einkaufsliste
+  noteN: number; // offene Notizen (0 = Feld im Widget ausgeblendet)
   shop: string[]; // offene Artikel (Titel, neueste zuerst) – Einkaufsliste in Android Auto
   taskList: { title: string; due: string; late: boolean; color: string }[]; // aktive Aufgaben nach Fälligkeit – Android Auto
   taskN: number; // aktive (offene) Aufgaben
@@ -49,6 +51,7 @@ export interface WidgetWeekDay {
 export interface WidgetHomeLine {
   text: string; // fertige Zeile, z. B. "15:00 Kinderarzt · Irma (Betty)"
   alert?: boolean; // rot hervorheben (z. B. Betreuung ungeklärt, Termin ohne Zuständigen, überfällig)
+  link?: string; // Sprungziel beim Antippen (ohne Schema, s. links.ts); fehlt = der Tag
 }
 export interface WidgetHomeDay {
   date: string;
@@ -107,6 +110,7 @@ function dayEntries(d: DayInfo): WidgetEntry[] {
 
 const WSTATUS: Record<string, string> = { free: 'frei', ...MODE_LABEL };
 const HOME_LINE_CAP = 8; // Schutz fürs Widget-Payload
+const AGENDA_LINK: Partial<Record<AgendaIcon, string>> = { tasks: 'tasks', cake: 'birthdays' };
 
 /** Inhalt einer Startseite-Karte (Heute/Morgen): Wer-Zeile + Eintragszeilen – Basis fürs textbasierte Standard-Widget. */
 function homeDay(cal: Calendar, date: string, todayStr: string): WidgetHomeDay {
@@ -122,7 +126,7 @@ function homeDay(cal: Calendar, date: string, todayStr: string): WidgetHomeDay {
     .join(' · ');
   const lines: WidgetHomeLine[] = [];
   const meal = mealOn(cal.items, date);
-  if (meal) lines.push({ text: `Mahlzeit: ${meal.title ?? ''}` });
+  if (meal) lines.push({ text: `Mahlzeit: ${meal.title ?? ''}`, link: 'meals' });
   if (d.holiday) lines.push({ text: d.holiday });
   for (const n of d.needs) lines.push({ text: `${PERSONS[n.child].name}: ${n.reason}`, alert: d.coverage === 'gap' });
   for (const c of d.cover) lines.push({ text: `Betreuung durch ${c.title || 'Dritte'}` });
@@ -135,8 +139,8 @@ function homeDay(cal: Calendar, date: string, todayStr: string): WidgetHomeDay {
     lines.push({ text: `${t ?? '·'} ${e.title ?? 'Termin'}${tag ? ` · ${tag}` : ''}${persons}${owner}`, alert: !e.owner && needsOwner(e) });
   }
   for (const i of d.info) lines.push({ text: `${evText(i, date)}${i.away ? ' (auswärts)' : ''}` });
-  for (const t of d.tasks.filter((x) => !x.done)) lines.push({ text: `Aufgabe: ${t.title ?? ''}${t.owner ? ` (${ownerNames(t)})` : ''}` }); // überfällig zeigt die Zusammenfassungszeile
-  for (const b of d.birthdays) lines.push({ text: `Geburtstag: ${b.title ?? ''}` });
+  for (const t of d.tasks.filter((x) => !x.done)) lines.push({ text: `Aufgabe: ${t.title ?? ''}${t.owner ? ` (${ownerNames(t)})` : ''}`, link: 'tasks' }); // überfällig zeigt die Zusammenfassungszeile
+  for (const b of d.birthdays) lines.push({ text: `Geburtstag: ${b.title ?? ''}`, link: 'birthdays' });
   if (!lines.length) lines.push({ text: `${isToday ? 'Heute' : 'Morgen'} nichts Besonderes.` });
   return { date, head, who, whoNote, cov: d.coverage, lines: lines.slice(0, HOME_LINE_CAP) };
 }
@@ -169,6 +173,6 @@ export function buildWidgetData(cal: Calendar, today: string, now: Date, style: 
   const mm = String(now.getMinutes()).padStart(2, '0');
   const home = [homeDay(cal, today, today), homeDay(cal, addDays(today, 1), today)];
   const win = weekWindow(today);
-  const week = agenda(cal, win.from, win.to).map((g) => ({ date: g.date, head: g.head, lines: g.lines.slice(0, HOME_LINE_CAP).map((l) => ({ text: l.text, ...(l.alert ? { alert: true } : {}) })) }));
-  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, shop, taskList, taskN: tasks.length, taskToday, taskOverdue, home, weekTitle: win.title, week };
+  const week = agenda(cal, win.from, win.to).map((g) => ({ date: g.date, head: g.head, lines: g.lines.slice(0, HOME_LINE_CAP).map((l) => ({ text: l.text, ...(l.alert ? { alert: true } : {}), ...(AGENDA_LINK[l.icon] ? { link: AGENDA_LINK[l.icon] } : {}) })) }));
+  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, noteN: openNoteCount(cal.items), shop, taskList, taskN: tasks.length, taskToday, taskOverdue, home, weekTitle: win.title, week };
 }

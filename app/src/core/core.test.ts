@@ -6,6 +6,7 @@ import { addDays, ageOn, contiguousRuns, dayOfYear, dow, isoWeek, maskDateDigits
 import { annotateChanges, describeChange } from './describe';
 import { marksOf } from './layers';
 import { relevant } from './filter';
+import { openNoteCount } from './notes';
 import { search, parseDateQuery } from './search';
 import { parseLink } from '../links';
 import { buildWidgetData } from './widget';
@@ -802,6 +803,7 @@ describe('Suche', () => {
 describe('Direktlinks', () => {
   it('parst Widget- und Schnellaktions-Links', () => {
     expect(parseLink('de.familie.planer://shop')).toEqual({ type: 'tab', tab: 'shop' });
+    expect(parseLink('de.familie.planer://notes')).toEqual({ type: 'tab', tab: 'notes' });
     expect(parseLink('de.familie.planer://tasks')).toEqual({ type: 'tab', tab: 'tasks' });
     expect(parseLink('de.familie.planer://today')).toEqual({ type: 'today' });
     expect(parseLink('de.familie.planer://day/2027-07-12')).toEqual({ type: 'day', date: '2027-07-12' });
@@ -1189,5 +1191,37 @@ describe('Mahlzeiten: Zutaten', () => {
     expect(ingredientsOf(neu, [old, neu])).toEqual(['Spaghetti', 'Hack']);
     expect(ingredientsOf({ ...neu, ingredients: ['Zucchini'] }, [old, neu])).toEqual(['Zucchini']);
     expect(ingredientsOf(item({ kind: 'meal', title: 'Pizza', start: '2027-02-02' }), [old])).toEqual([]);
+  });
+});
+
+describe('Notizen', () => {
+  const list = item({ kind: 'list', noteList: true, title: 'Geschenke', start: '2027-07-01' });
+  const all = [
+    list,
+    item({ kind: 'check', parent: list.id, title: 'Puzzle für Irma', start: '2027-07-01' }),
+    item({ kind: 'check', title: 'Keller aufräumen', start: '2027-07-01' }),
+    item({ kind: 'check', title: 'schon erledigt', done: true, start: '2027-07-01' }),
+    item({ kind: 'check', parent: 'checkliste', title: 'Zelt', start: '2027-07-01' }), // Punkt einer Checkliste
+  ];
+
+  it('zählt nur offene Notizen, nicht die Punkte von Checklisten', () => {
+    expect(openNoteCount(all)).toBe(2);
+    expect(buildWidgetData(buildCalendar(all, data), '2027-07-12', new Date(2027, 6, 12, 8, 0)).noteN).toBe(2);
+  });
+
+  it('ist über die Suche findbar, im Lesezugriff aber verborgen', () => {
+    expect(search(all, 'puzzle', '2027-07-12')[0].text).toBe('Puzzle für Irma – Geschenke');
+    expect(search(all, 'keller', '2027-07-12')[0].text).toBe('Keller aufräumen – Notizen');
+    expect(search(all, 'puzzle', '2027-07-12', 40, { hidePrivate: true })).toEqual([]);
+  });
+
+  it('Widget-Zeilen bringen ihr Sprungziel mit', () => {
+    const cal = buildCalendar(
+      [item({ kind: 'task', title: 'Anmeldung', start: '2027-07-12' }), item({ kind: 'birthday', title: 'Oma', start: '1950-07-15' }), item({ kind: 'meal', title: 'Suppe', start: '2027-07-12' })],
+      data,
+    );
+    const w = buildWidgetData(cal, '2027-07-12', new Date(2027, 6, 12, 8, 0));
+    expect(w.home[0].lines.map((l) => l.link)).toEqual(expect.arrayContaining(['tasks', 'meals']));
+    expect(w.week.flatMap((d) => d.lines).find((l) => l.text.startsWith('Geburtstag'))?.link).toBe('birthdays');
   });
 });

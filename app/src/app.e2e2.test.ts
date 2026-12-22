@@ -550,4 +550,50 @@ describe('E2E: Robustheit, a11y, Offline, Resume, Lesezugriff', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('Notizen: Kategorie anlegen, Idee notieren, verschieben und abhaken', async () => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+    vi.resetModules();
+    const { App } = await import('./App');
+    const { updateSettings } = await import('./store');
+    updateSettings({ me: 'sebastian', server: '', code: '', role: 'write' });
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    render(h(App, {}), root);
+    await tick(60);
+    const submitForm = (f: Element) => void f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const tabs = () => [...document.querySelectorAll('.shop-tabs [role="tab"]')] as HTMLElement[];
+
+    click(tabBtn('Mehr'));
+    await tick(50);
+    click([...document.querySelectorAll('.more-row')].find((b) => b.textContent?.includes('Notizen'))!);
+    await tick(50);
+    const add = document.querySelector('.shop-add') as HTMLFormElement;
+    setInput(add.querySelector('input') as HTMLInputElement, 'Buch für Oma, gebunden');
+    await tick();
+    submitForm(add);
+    await tick();
+    expect(document.querySelectorAll('.shop-row').length).toBe(1); // Komma trennt nicht
+
+    click(document.querySelector('[aria-label="Neue Kategorie anlegen"]')!);
+    await tick();
+    const lf = document.querySelector('.list-form') as HTMLFormElement;
+    setInput(lf.querySelector('input') as HTMLInputElement, 'Geschenke');
+    await tick();
+    submitForm(lf);
+    await tick();
+    click(tabs()[0]);
+    await tick();
+    click(document.querySelector('[aria-label="in andere Kategorie verschieben"]')!);
+    await tick();
+    click(tabs()[1]);
+    await tick();
+    expect(tabs().map((t) => t.textContent?.trim())).toEqual(['Allgemeines', 'Geschenke (1)']);
+
+    click(document.querySelector('.shop-row .check-btn')!);
+    await tick();
+    expect(document.querySelectorAll('.shop-row').length).toBe(0);
+    expect(document.querySelector('.done-toggle')?.textContent).toContain('Erledigt (1)');
+  });
 });
