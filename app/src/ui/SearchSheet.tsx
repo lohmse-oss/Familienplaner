@@ -29,14 +29,14 @@ const GOTO: { label: string; icon: IconName; tab: Tab; view?: CalView }[] = [
 
 /** Suche und Schnellsprung: Text suchen oder ein Datum („14.7.“) eintippen; ohne Eingabe stehen die wichtigsten Ziele bereit. */
 export function SearchSheet({ onClose, onDay, onGo }: { onClose: () => void; onDay: (date: string) => void; onGo: (tab: Tab, view?: CalView) => void }) {
-  const { items, readOnly } = useStore();
+  const { items, readOnly, settings } = useStore();
   const [q, setQ] = useUiState('search.q', '', { clearOnUnmount: true });
   const input = useRef<HTMLInputElement>(null);
   const t = today();
   useEffect(() => { const id = setTimeout(() => input.current?.focus(), 250); return () => clearTimeout(id); }, []);
 
   const jump = useMemo(() => parseDateQuery(q, t), [q]);
-  const hits = useMemo(() => search(items, q, t, 40, { hidePrivate: readOnly }), [items, q, readOnly]);
+  const hits = useMemo(() => search(items, q, t, 40, { hidePrivate: readOnly, me: settings.me }), [items, q, readOnly, settings.me]);
   const pick = (fn: () => void) => { onClose(); fn(); };
 
   return (

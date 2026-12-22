@@ -1215,6 +1215,18 @@ describe('Notizen', () => {
     expect(search(all, 'puzzle', '2027-07-12', 40, { hidePrivate: true })).toEqual([]);
   });
 
+  it('„Nur für mich“: für andere weder gezählt noch findbar', () => {
+    const mine = item({ kind: 'list', noteList: true, onlyFor: 'betty', title: 'Für Sebastian', start: '2027-07-01' });
+    const notes = [mine, item({ kind: 'check', parent: mine.id, title: 'Uhr', start: '2027-07-01' })];
+    expect(openNoteCount(notes, 'betty')).toBe(1);
+    expect(openNoteCount(notes, 'sebastian')).toBe(0);
+    expect(search(notes, 'uhr', '2027-07-12', 40, { me: 'betty' })).toHaveLength(1);
+    expect(search(notes, 'uhr', '2027-07-12', 40, { me: 'sebastian' })).toEqual([]);
+    expect(search(notes, 'sebastian', '2027-07-12', 40, { me: 'sebastian' })).toEqual([]);
+    const cal = buildCalendar(notes, data);
+    expect(buildWidgetData(cal, '2027-07-12', new Date(2027, 6, 12, 8, 0), 'dark', undefined, 'sebastian').noteN).toBe(0);
+  });
+
   it('Widget-Zeilen bringen ihr Sprungziel mit', () => {
     const cal = buildCalendar(
       [item({ kind: 'task', title: 'Anmeldung', start: '2027-07-12' }), item({ kind: 'birthday', title: 'Oma', start: '1950-07-15' }), item({ kind: 'meal', title: 'Suppe', start: '2027-07-12' })],

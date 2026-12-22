@@ -1,7 +1,7 @@
 import { describeChange } from './describe';
 import { addDays, fmtShort } from './dates';
-import { isNoteItem } from './notes';
-import { ownerNames, PERSONS, SUB_LABEL, type Item, type Kind } from './types';
+import { isHiddenNote, isNoteItem } from './notes';
+import { ownerNames, PERSONS, SUB_LABEL, type Item, type Kind, type PersonId } from './types';
 
 export interface Hit {
   item: Item;
@@ -52,12 +52,12 @@ function nextBirthday(start: string, today: string): string {
  * Volltextsuche über alle Einträge: jedes Suchwort muss vorkommen (Titel, Notiz, Ort, Kontakt, Link,
  * Personen, Art). Ergebnis: Kommende zuerst (nach Datum), dann Vergangenes (neuestes zuerst), dann Einkauf.
  */
-export function search(items: Item[], query: string, today: string, limit = 40, opts: { hidePrivate?: boolean } = {}): Hit[] {
+export function search(items: Item[], query: string, today: string, limit = 40, opts: { hidePrivate?: boolean; me?: PersonId } = {}): Hit[] {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return [];
   const hits: Hit[] = [];
   for (const it of items) {
-    if (it.deleted || it.kind === 'config' || (opts.hidePrivate && (it.private || isNoteItem(it, items)))) continue;
+    if (it.deleted || it.kind === 'config' || (opts.hidePrivate && (it.private || isNoteItem(it, items))) || isHiddenNote(it, items, opts.me)) continue;
     const hay = [
       it.title, it.note, it.place, it.contact, it.link,
       ...it.persons.map((p) => PERSONS[p].name),

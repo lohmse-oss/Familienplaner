@@ -19,11 +19,12 @@ export function Notes() {
   const [editId, setEditId] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null); // null = zu, '' = neu anlegen, sonst Id der Kategorie
   const [name, setName] = useState('');
+  const [onlyMe, setOnlyMe] = useState(false);
 
   // Geschenkideen u. Ä. sind nichts für den Lese-Zugang (z. B. Kinder)
   if (readOnly) return <div class="page narrow"><section class="card"><div class="empty muted">Notizen sind nur für Eltern sichtbar.</div></section></div>;
 
-  const lists = noteLists(items);
+  const lists = noteLists(items, settings.me);
   const activeId = lists.some((l) => l.id === listId) ? listId : '';
   const activeList = lists.find((l) => l.id === activeId);
   const pid = activeId || undefined;
@@ -52,8 +53,8 @@ export function Notes() {
     e.preventDefault();
     const t = name.trim();
     if (!t) return;
-    if (editing && activeList) saveItem({ ...activeList, title: t });
-    else setListId(createNoteList(t));
+    if (editing && activeList) saveItem({ ...activeList, title: t, onlyFor: onlyMe ? settings.me : undefined });
+    else setListId(createNoteList(t, onlyMe));
     setName('');
     setEditing(null);
   };
@@ -89,12 +90,12 @@ export function Notes() {
         <div class="chips scroll" role="tablist" aria-label="Notiz-Kategorien">
           <button class={`chip ${activeId === '' ? 'on' : ''}`} role="tab" aria-selected={activeId === ''} onClick={() => pick('')}>{label('Allgemeines', undefined)}</button>
           {lists.map((l) => (
-            <button key={l.id} class={`chip ${activeId === l.id ? 'on' : ''}`} role="tab" aria-selected={activeId === l.id} onClick={() => pick(l.id)}>{label(l.title ?? '', l.id)}</button>
+            <button key={l.id} class={`chip ${activeId === l.id ? 'on' : ''}`} role="tab" aria-selected={activeId === l.id} onClick={() => pick(l.id)}>{l.onlyFor && <Ic n="lock" size={12} />} {label(l.title ?? '', l.id)}</button>
           ))}
-          <button class="chip" onClick={() => { setEditing(''); setName(''); }} aria-label="Neue Kategorie anlegen" title="Neue Kategorie anlegen"><Ic n="plus" size={14} /></button>
+          <button class="chip" onClick={() => { setEditing(''); setName(''); setOnlyMe(false); }} aria-label="Neue Kategorie anlegen" title="Neue Kategorie anlegen"><Ic n="plus" size={14} /></button>
         </div>
         {activeList && (
-          <button class="icon-btn" onClick={() => { setEditing(activeId); setName(activeList.title ?? ''); }} aria-label="Kategorie bearbeiten" title="Kategorie umbenennen oder löschen"><Ic n="edit" size={16} /></button>
+          <button class="icon-btn" onClick={() => { setEditing(activeId); setName(activeList.title ?? ''); setOnlyMe(!!activeList.onlyFor); }} aria-label="Kategorie bearbeiten" title="Kategorie umbenennen oder löschen"><Ic n="edit" size={16} /></button>
         )}
       </div>
 
@@ -108,6 +109,8 @@ export function Notes() {
         <form class="card list-form" onSubmit={saveList}>
           <label>{editing ? 'Kategorie umbenennen' : 'Neue Kategorie'}</label>
           <input type="text" autoFocus placeholder="z. B. Geschenke" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} enterkeyhint="done" autocomplete="off" />
+          <label class="check"><input type="checkbox" checked={onlyMe} onChange={(e) => setOnlyMe((e.target as HTMLInputElement).checked)} /> Nur für mich</label>
+          {onlyMe && <div class="muted small">Auf anderen Handys ausgeblendet. Kein Passwortschutz: Die Daten werden trotzdem abgeglichen.</div>}
           <div class="actions">
             <button type="button" class="btn" onClick={() => setEditing(null)}>Abbrechen</button>
             {editing && (

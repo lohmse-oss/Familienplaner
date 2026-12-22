@@ -146,7 +146,7 @@ function homeDay(cal: Calendar, date: string, todayStr: string): WidgetHomeDay {
 }
 
 /** Daten für das Homescreen-Widget (und Android Auto). Reine Funktion, damit sie testbar bleibt. */
-export function buildWidgetData(cal: Calendar, today: string, now: Date, style: WidgetStyle = 'dark', scales: WidgetScales = DEFAULT_WIDGET_SCALES): WidgetData {
+export function buildWidgetData(cal: Calendar, today: string, now: Date, style: WidgetStyle = 'dark', scales: WidgetScales = DEFAULT_WIDGET_SCALES, me?: PersonId): WidgetData {
   const days: WidgetDay[] = [];
   const entries: WidgetEntry[] = [];
   for (let i = 0; i < HORIZON; i++) {
@@ -174,5 +174,5 @@ export function buildWidgetData(cal: Calendar, today: string, now: Date, style: 
   const home = [homeDay(cal, today, today), homeDay(cal, addDays(today, 1), today)];
   const win = weekWindow(today);
   const week = agenda(cal, win.from, win.to).map((g) => ({ date: g.date, head: g.head, lines: g.lines.slice(0, HOME_LINE_CAP).map((l) => ({ text: l.text, ...(l.alert ? { alert: true } : {}), ...(AGENDA_LINK[l.icon] ? { link: AGENDA_LINK[l.icon] } : {}) })) }));
-  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, noteN: openNoteCount(cal.items), shop, taskList, taskN: tasks.length, taskToday, taskOverdue, home, weekTitle: win.title, week };
+  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, noteN: openNoteCount(cal.items, me), shop, taskList, taskN: tasks.length, taskToday, taskOverdue, home, weekTitle: win.title, week };
 }

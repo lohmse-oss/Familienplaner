@@ -20,7 +20,7 @@ function nextBirthday(list: { title?: string; start: string }[], t: string) {
  * Einstellungen, Zugriff, Abgleich und Versionsinfo liegen unter dem Zahnrad in der Kopfzeile.
  */
 export function More({ go }: { go: (t: Tab) => void }) {
-  const { items, readOnly } = useStore();
+  const { items, readOnly, settings } = useStore();
   const t0 = today();
   const py = Number(t0.slice(0, 4));
   const bdays = items.filter((i) => i.kind === 'birthday' && !i.deleted);
@@ -28,7 +28,7 @@ export function More({ go }: { go: (t: Tab) => void }) {
   const activeLists = items.filter((i) => i.kind === 'list' && !i.deleted && !i.template && !i.shopList && !i.noteList).length; // Einkaufs- und Notizlisten zählen nicht
   const facts = items.filter((i) => i.kind === 'fact' && !i.deleted && !(readOnly && i.private)).length;
   const overdue = overdueCount(items, t0);
-  const notes = openNoteCount(items);
+  const notes = openNoteCount(items, settings.me);
 
   const groups: { title: string; rows: { tab: Tab; icon: IconName; title: string; sub: string }[] }[] = [
     {

@@ -357,9 +357,9 @@ const nowIso = () => new Date().toISOString().slice(0, 10);
 
 /* ---------- Notizen ---------- */
 /** Neue Notiz-Kategorie (z. B. „Geschenke“); Notizen ohne parent liegen in „Allgemeines“. */
-export function createNoteList(title: string): string {
+export function createNoteList(title: string, onlyMe = false): string {
   const id = newId();
-  saveItem({ id, kind: 'list', noteList: true, title: title.trim() || 'Neue Kategorie', persons: [], start: nowIso(), end: nowIso(), ts: Date.now() });
+  saveItem({ id, kind: 'list', noteList: true, onlyFor: onlyMe ? settings.me : undefined, title: title.trim() || 'Neue Kategorie', persons: [], start: nowIso(), end: nowIso(), ts: Date.now() });
   return id;
 }
 /** Eine Notiz eintragen (ein Eintrag je Eingabe – Kommas gehören zum Text). */
@@ -545,7 +545,7 @@ function scheduleSoon() {
   clearTimeout(schedTimer);
   schedTimer = setTimeout(() => {
     void scheduleNotifications(getCalendar(), settings.notify, settings.notifyCats, settings.noticePrefs).catch(() => {});
-    void pushWidget(getCalendar(), settings.widgetStyle, settings.widgetScale, settings.role === 'read').catch(() => {});
+    void pushWidget(getCalendar(), settings.widgetStyle, settings.widgetScale, settings.me, settings.role === 'read').catch(() => {});
   }, 1500);
 }
 

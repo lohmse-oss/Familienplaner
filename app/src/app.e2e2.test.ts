@@ -596,4 +596,36 @@ describe('E2E: Robustheit, a11y, Offline, Resume, Lesezugriff', () => {
     expect(document.querySelectorAll('.shop-row').length).toBe(0);
     expect(document.querySelector('.done-toggle')?.textContent).toContain('Erledigt (1)');
   });
+
+  it('Notizen „nur für mich“: nur auf dem Handy der anlegenden Person sichtbar', async () => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+    vi.resetModules();
+    const { App } = await import('./App');
+    const { updateSettings } = await import('./store');
+    updateSettings({ me: 'sebastian', server: '', code: '', role: 'write' });
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    render(h(App, {}), root);
+    await tick(60);
+    const tabs = () => [...document.querySelectorAll('.shop-tabs [role="tab"]')].map((t) => t.textContent?.trim());
+
+    click(tabBtn('Mehr'));
+    await tick(50);
+    click([...document.querySelectorAll('.more-row')].find((b) => b.textContent?.includes('Notizen'))!);
+    await tick(50);
+    click(document.querySelector('[aria-label="Neue Kategorie anlegen"]')!);
+    await tick();
+    const lf = document.querySelector('.list-form') as HTMLFormElement;
+    setInput(lf.querySelector('input[type="text"]') as HTMLInputElement, 'Für Betty');
+    click(lf.querySelector('input[type="checkbox"]')!);
+    await tick();
+    lf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await tick();
+    expect(tabs()).toEqual(['Allgemeines', 'Für Betty']);
+
+    updateSettings({ me: 'betty' });
+    await tick();
+    expect(tabs()).toEqual(['Allgemeines']);
+  });
 });
