@@ -294,7 +294,7 @@ export function createList(title: string, template: boolean, from?: string): str
 /** Liste samt Punkten/Artikeln löschen (mit „Rückgängig“). */
 export function deleteList(listId: string) {
   const l = items.find((i) => i.id === listId);
-  withUndo(`${l?.shopList ? 'Einkaufsliste' : l?.template ? 'Vorlage' : 'Checkliste'} gelöscht`, () => {
+  withUndo(`${l?.shopList ? 'Einkaufsliste' : l?.noteList ? 'Notizliste' : l?.template ? 'Vorlage' : 'Checkliste'} gelöscht`, () => {
     for (const c of items.filter((i) => !i.deleted && (i.kind === 'check' || i.kind === 'shop') && i.parent === listId)) saveItem({ ...c, deleted: true });
     if (l) saveItem({ ...l, deleted: true });
   }, l?.title);
@@ -354,6 +354,25 @@ export function applyToDays(
 
 /* ---------- Einkaufsliste ---------- */
 const nowIso = () => new Date().toISOString().slice(0, 10);
+
+/* ---------- Notizen ---------- */
+/** Neue Notiz-Kategorie (z. B. „Geschenke“); Notizen ohne parent liegen in „Allgemeines“. */
+export function createNoteList(title: string, onlyMe = false): string {
+  const id = newId();
+  saveItem({ id, kind: 'list', noteList: true, onlyFor: onlyMe ? settings.me : undefined, title: title.trim() || 'Neue Kategorie', persons: [], start: nowIso(), end: nowIso(), ts: Date.now() });
+  return id;
+}
+/** Eine Notiz eintragen (ein Eintrag je Eingabe – Kommas gehören zum Text). */
+export function addNote(text: string, parent?: string) {
+  const t = text.trim();
+  if (t) saveItem({ id: newId(), kind: 'check', parent, title: t, persons: [], start: nowIso(), end: nowIso(), ts: Date.now() });
+}
+/** Notiz in eine andere Kategorie verschieben (mit „Rückgängig“). */
+export function moveNote(id: string, listId?: string) {
+  const cur = items.find((i) => i.id === id);
+  if (!cur || cur.kind !== 'check' || cur.parent === listId) return;
+  withUndo('Notiz verschoben', () => saveItem({ ...cur, parent: listId }), cur.title);
+}
 
 /** Neue Einkaufsliste (z. B. „Drogerie“); Artikel ohne parent liegen in der Standardliste „Allgemeines“. */
 export function createShopList(title: string): string {
@@ -526,7 +545,7 @@ function scheduleSoon() {
   clearTimeout(schedTimer);
   schedTimer = setTimeout(() => {
     void scheduleNotifications(getCalendar(), settings.notify, settings.notifyCats, settings.noticePrefs).catch(() => {});
-    void pushWidget(getCalendar(), settings.widgetStyle, settings.widgetScale).catch(() => {});
+    void pushWidget(getCalendar(), settings.widgetStyle, settings.widgetScale, settings.me, settings.role === 'read').catch(() => {});
   }, 1500);
 }
 

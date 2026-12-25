@@ -92,6 +92,8 @@ export interface Item {
   ask?: Ask; // event/task: Übernahme-Anfrage an den Partner
   parent?: string; // check: Id der Checkliste · shop: Id der Einkaufsliste
   template?: boolean; // list: Vorlage statt aktiver Checkliste
+  noteList?: boolean; // list: Notizliste (lose Ideen ohne Termin) – Punkte sind checks; ohne parent = „Allgemeines“
+  onlyFor?: PersonId; // Notizliste „nur für mich“: nur auf dem Handy dieser Person sichtbar (synchronisiert wird trotzdem)
   shopList?: boolean; // list: Einkaufsliste (erscheint im Einkauf-Tab statt unter Checklisten)
   cat?: FactCat; // fact: Kategorie der Infomappe
   private?: boolean; // fact: nur für Eltern sichtbar (nicht im Lesezugriff)

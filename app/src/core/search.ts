@@ -1,6 +1,7 @@
 import { describeChange } from './describe';
 import { addDays, fmtShort } from './dates';
-import { ownerNames, PERSONS, SUB_LABEL, type Item, type Kind } from './types';
+import { isHiddenNote, isNoteItem } from './notes';
+import { ownerNames, PERSONS, SUB_LABEL, type Item, type Kind, type PersonId } from './types';
 
 export interface Hit {
   item: Item;
@@ -31,6 +32,7 @@ const NO_DATE: Kind[] = ['shop', 'list', 'check', 'fact'];
 /** Beschreibung für Einträge ohne Datum (Einkauf, Checklisten, Infomappe). */
 function listText(it: Item, all: Item[]): string | undefined {
   const t = it.title ?? '';
+  if (isNoteItem(it, all)) return it.kind === 'list' ? `Notizliste: ${t}` : `${t} – ${all.find((l) => l.id === it.parent)?.title ?? 'Notizen'}${it.done ? ' ✓' : ''}`;
   if (it.kind === 'shop') return `${t}${it.done ? ' (erledigt)' : ''}`;
   if (it.kind === 'list') return `${it.shopList ? 'Einkaufsliste' : it.template ? 'Vorlage' : 'Checkliste'}: ${t}`;
   if (it.kind === 'check') return `${t} – ${all.find((l) => l.id === it.parent)?.title ?? 'Checkliste'}${it.done ? ' ✓' : ''}`;
@@ -50,19 +52,19 @@ function nextBirthday(start: string, today: string): string {
  * Volltextsuche über alle Einträge: jedes Suchwort muss vorkommen (Titel, Notiz, Ort, Kontakt, Link,
  * Personen, Art). Ergebnis: Kommende zuerst (nach Datum), dann Vergangenes (neuestes zuerst), dann Einkauf.
  */
-export function search(items: Item[], query: string, today: string, limit = 40, opts: { hidePrivate?: boolean } = {}): Hit[] {
+export function search(items: Item[], query: string, today: string, limit = 40, opts: { hidePrivate?: boolean; me?: PersonId } = {}): Hit[] {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return [];
   const hits: Hit[] = [];
   for (const it of items) {
-    if (it.deleted || it.kind === 'config' || (opts.hidePrivate && it.private)) continue;
+    if (it.deleted || it.kind === 'config' || (opts.hidePrivate && (it.private || isNoteItem(it, items))) || isHiddenNote(it, items, opts.me)) continue;
     const hay = [
       it.title, it.note, it.place, it.contact, it.link,
       ...it.persons.map((p) => PERSONS[p].name),
       ownerNames(it),
       it.mode ? MODE_WORDS[it.mode] : '',
       it.sub ? SUB_LABEL[it.sub] : '',
-      it.kind === 'list' && it.shopList ? 'einkauf einkaufsliste' : KIND_WORDS[it.kind],
+      isNoteItem(it, items) ? 'notiz notizen idee' : it.kind === 'list' && it.shopList ? 'einkauf einkaufsliste' : KIND_WORDS[it.kind],
     ].join(' ').toLowerCase();
     if (!terms.every((t) => hay.includes(t))) continue;
     const date = NO_DATE.includes(it.kind) ? '' : it.kind === 'birthday' ? nextBirthday(it.start, today) : it.start;

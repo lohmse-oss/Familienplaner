@@ -17,6 +17,7 @@ import { Lists } from './ui/Lists';
 import { Facts, FactSheet } from './ui/Facts';
 import { Ic, type IconName } from './ui/icons';
 import { Meals } from './ui/Meals';
+import { Notes } from './ui/Notes';
 import { More, overdueCount } from './ui/More';
 import { ScrollTop } from './ui/ScrollTop';
 import { SearchSheet } from './ui/SearchSheet';
@@ -39,9 +40,10 @@ const TITLES: Record<Tab, string> = {
   lists: 'Checklisten',
   facts: 'Infomappe',
   meals: 'Mahlzeiten',
+  notes: 'Notizen',
 };
 /** Wohin führt „zurück“, wenn es keinen Verlauf gibt? */
-const PARENT: Record<Tab, Tab | null> = { home: null, cal: 'home', shop: 'home', more: 'home', tasks: 'more', birthdays: 'more', settings: 'home', lists: 'more', facts: 'more', meals: 'home' };
+const PARENT: Record<Tab, Tab | null> = { home: null, cal: 'home', shop: 'home', more: 'home', tasks: 'more', birthdays: 'more', settings: 'home', lists: 'more', facts: 'more', meals: 'home', notes: 'more' };
 
 type Sheet =
   | null
@@ -238,7 +240,7 @@ export function App() {
   const overdue = overdueCount(items, t0);
   const poolN = items.filter((i) => i.kind === 'meal' && !i.deleted && i.pool).length;
   const gapToday = cal.day(t0).coverage === 'gap' || cal.day(addDays(t0, 1)).coverage === 'gap';
-  const navActive: Tab = tab === 'birthdays' || tab === 'lists' || tab === 'facts' || tab === 'tasks' ? 'more' : tab;
+  const navActive: Tab = tab === 'birthdays' || tab === 'lists' || tab === 'facts' || tab === 'tasks' || tab === 'notes' ? 'more' : tab;
   const parent = stack.length ? stack[stack.length - 1] : PARENT[tab];
 
   return (
@@ -308,6 +310,7 @@ export function App() {
         {tab === 'birthdays' && <Birthdays edit={edit} add={() => !readOnly && setSheet({ t: 'edit', item: { kind: 'birthday' } })} />}
         {tab === 'settings' && <Settings key={settingsFocus.n} focus={settingsFocus.group} />}
         {tab === 'lists' && <Lists />}
+        {tab === 'notes' && <Notes />}
         {tab === 'facts' && <Facts open={(item) => setSheet({ t: 'fact', item })} />}
       </main>
 

@@ -6,26 +6,28 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.graphics.Typeface;
-import android.text.SpannableStringBuilder;
+import android.text.SpannableString;
 import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Homescreen-Widget im Standard-Android-Stil (textbasiert): moderne Kachel mit Icons – Titel mit App-Icon,
  * heutiger Tag (Einträge + Ampel), darunter gegliedert: Heute/Morgen (fetter Kopf, Wer-Zeile, Einträge als
  * Aufzählung) und „Rest der Woche“ (je Tag ein Kopf mit Unterpunkten), ganz unten Einkauf und Aufgaben.
  * Die Zahl der Textzeilen richtet sich nach der Widget-Höhe (onAppWidgetOptionsChanged).
- * Nutzt dieselben Daten wie das Nothing-Widget (SharedPreferences). Antippen öffnet die App.
+ * Nutzt dieselben Daten wie das Nothing-Widget (SharedPreferences). Antippen springt per Direktlink an die passende
+ * Stelle der App: Zeile → Tag/Aufgaben/Mahlzeiten/Geburtstage, untere Reihe → Einkauf, Notizen, Aufgaben.
  * Nur RemoteViews-erlaubte Views (LinearLayout/TextView/ImageView) – sonst "Widget kann nicht geladen werden".
  */
 public class FamilyWidgetStandardProvider extends AppWidgetProvider {
@@ -65,6 +67,8 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
             v.setTextViewText(R.id.widget_updated, "");
             v.setTextViewText(R.id.widget_shop, "");
             v.setTextViewText(R.id.widget_tasks, "");
+            v.setTextViewText(R.id.widget_notes, "");
+            v.setViewVisibility(R.id.widget_ic_notes, View.GONE);
             v.setViewVisibility(R.id.widget_home, View.GONE);
             PendingIntent pi = PendingIntent.getActivity(ctx, 0, new Intent(ctx, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             v.setOnClickPendingIntent(R.id.widget_root_std, pi);
@@ -99,12 +103,13 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
         v.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, 16f * scale);
         v.setTextViewTextSize(R.id.widget_updated, TypedValue.COMPLEX_UNIT_SP, 12f * scale);
         v.setTextViewTextSize(R.id.widget_today, TypedValue.COMPLEX_UNIT_SP, 14f * scale);
-        v.setTextViewTextSize(R.id.widget_home, TypedValue.COMPLEX_UNIT_SP, 13f * scale);
+        v.setTextViewTextSize(R.id.widget_notes, TypedValue.COMPLEX_UNIT_SP, 13f * scale);
         v.setTextViewTextSize(R.id.widget_shop, TypedValue.COMPLEX_UNIT_SP, 13f * scale);
         v.setTextViewTextSize(R.id.widget_tasks, TypedValue.COMPLEX_UNIT_SP, 13f * scale);
         v.setInt(R.id.widget_icon, "setColorFilter", ink);
         v.setInt(R.id.widget_ic_shop, "setColorFilter", dim);
         v.setInt(R.id.widget_ic_tasks, "setColorFilter", dim);
+        v.setInt(R.id.widget_ic_notes, "setColorFilter", dim);
 
         v.setTextViewText(R.id.widget_title, "Familienplaner");
         v.setTextColor(R.id.widget_title, ink);
@@ -131,7 +136,7 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
             int shopN = root.optInt("shopN", 0);
             int taskN = root.optInt("taskN", 0);
             int overdue = root.optInt("taskOverdue", 0);
-            shopLine = shopN == 0 ? "alles besorgt" : shopN + (shopN == 1 ? " Artikel offen" : " Artikel offen");
+            shopLine = shopN == 0 ? "alles besorgt" : shopN + " offen";
             tasksLine = taskN + (taskN == 1 ? " aktiv" : " aktiv");
             if (overdue > 0) {
                 tasksLine += " · " + overdue + " überfällig!";
@@ -148,102 +153,130 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
             v.setInt(R.id.widget_ic_tasks, "setColorFilter", accent);
         }
 
+        int noteN = root != null ? root.optInt("noteN", 0) : 0;
+        v.setViewVisibility(R.id.widget_ic_notes, noteN > 0 ? View.VISIBLE : View.GONE);
+        v.setViewVisibility(R.id.widget_notes, noteN > 0 ? View.VISIBLE : View.GONE);
+        v.setTextViewText(R.id.widget_notes, noteN + (noteN == 1 ? " Notiz" : " Notizen"));
+        v.setTextColor(R.id.widget_notes, dim);
+
         // Inhalt der Startseite als gegliederte Liste: Abschnitts-Köpfe fett, Wer-Zeile gedimmt, Einträge als Aufzählung,
         // danach „Rest der Woche“ je Tag mit Unterpunkten. Zeilenanzahl nach Widget-Höhe.
-        // Platz: Kopfzeile + Heute-Zeile + untere Reihe ≈ 96 dp, jede Textzeile ≈ 19 dp * scale
-        int maxLines = heightDp > 0 ? Math.max(3, Math.min(40, (int) ((heightDp - 96) / (19.0 * scale)))) : 8;
-        CharSequence homeText = root != null ? structured(root, maxLines, ink, dim, accent) : "";
-        if (homeText.length() == 0) {
-            v.setViewVisibility(R.id.widget_home, View.GONE);
-        } else {
-            v.setViewVisibility(R.id.widget_home, View.VISIBLE);
-            v.setTextViewText(R.id.widget_home, homeText);
-            v.setTextColor(R.id.widget_home, ink);
+        // Platz: Kopfzeile + Heute-Zeile + untere Reihe ≈ 104 dp, jede Textzeile ≈ 19 dp * scale + 2 dp Abstand
+        int maxLines = heightDp > 0 ? Math.max(3, Math.min(40, (int) ((heightDp - 104) / (19.0 * scale + 2)))) : 8;
+        v.removeAllViews(R.id.widget_home); // beim Neuzeichnen nichts doppelt anhängen
+        if (root != null) {
+            for (Row r : structured(root, maxLines, ink, dim, accent)) {
+                RemoteViews line = new RemoteViews(ctx.getPackageName(), R.layout.widget_std_line);
+                SpannableString text = new SpannableString(r.text);
+                if (r.bold) text.setSpan(new StyleSpan(Typeface.BOLD), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                line.setTextViewText(R.id.widget_line, text);
+                line.setTextColor(R.id.widget_line, r.color);
+                line.setTextViewTextSize(R.id.widget_line, TypedValue.COMPLEX_UNIT_SP, 13f * scale * r.size);
+                line.setOnClickPendingIntent(R.id.widget_line, open(ctx, r.link));
+                v.addView(R.id.widget_home, line);
+            }
         }
+
+        String day = d != null ? "day/" + d.optString("date") : "today";
+        v.setOnClickPendingIntent(R.id.widget_title, open(ctx, "home"));
+        v.setOnClickPendingIntent(R.id.widget_icon, open(ctx, "home"));
+        v.setOnClickPendingIntent(R.id.widget_today, open(ctx, day));
+        v.setOnClickPendingIntent(R.id.widget_ic_shop, open(ctx, "shop"));
+        v.setOnClickPendingIntent(R.id.widget_shop, open(ctx, "shop"));
+        v.setOnClickPendingIntent(R.id.widget_ic_notes, open(ctx, "notes"));
+        v.setOnClickPendingIntent(R.id.widget_notes, open(ctx, "notes"));
+        v.setOnClickPendingIntent(R.id.widget_ic_tasks, open(ctx, "tasks"));
+        v.setOnClickPendingIntent(R.id.widget_tasks, open(ctx, "tasks"));
 
         PendingIntent pi = PendingIntent.getActivity(ctx, 0, new Intent(ctx, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         v.setOnClickPendingIntent(R.id.widget_root_std, pi);
         return v;
     }
 
-    /** Eine Zeile mit Stil; Zeilen werden mit Umbruch getrennt. */
+    /** Direktlink de.familie.planer://…; die Daten-URI unterscheidet die PendingIntents voneinander. */
+    private static PendingIntent open(Context ctx, String link) {
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("de.familie.planer://" + link), ctx, MainActivity.class);
+        return PendingIntent.getActivity(ctx, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /** Eine Widget-Zeile mit Stil und Sprungziel. */
+    private static final class Row {
+        final String text;
+        final int color;
+        final boolean bold;
+        final float size;
+        final String link;
+
+        Row(String text, int color, boolean bold, float size, String link) {
+            this.text = text;
+            this.color = color;
+            this.bold = bold;
+            this.size = size;
+            this.link = link;
+        }
+    }
+
     private static final class Out {
-        final SpannableStringBuilder sb = new SpannableStringBuilder();
+        final List<Row> rows = new ArrayList<>();
         final int max;
-        int lines = 0;
         boolean cut = false;
 
         Out(int max) {
             this.max = max;
         }
 
-        boolean full() {
-            return lines >= max;
-        }
-
         /** Kopfzeile nur, wenn danach noch mindestens ein Punkt passt – sonst „… mehr“. */
-        void head(String text, int color, float size) {
-            if (lines + 2 > max) cut = true;
-            else add(text, color, true, size);
+        void head(String text, int color, float size, String link) {
+            if (rows.size() + 2 > max) cut = true;
+            else add(text, color, true, size, link);
         }
 
-        void add(String text, int color, boolean bold, float size) {
-            if (full()) {
-                cut = true;
-                return;
-            }
-            if (sb.length() > 0) sb.append('\n');
-            int start = sb.length();
-            sb.append(text);
-            int end = sb.length();
-            sb.setSpan(new ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            if (bold) sb.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            if (size != 1f) sb.setSpan(new RelativeSizeSpan(size), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            lines++;
+        void add(String text, int color, boolean bold, float size, String link) {
+            if (rows.size() >= max) cut = true;
+            else rows.add(new Row(text, color, bold, size, link));
         }
     }
 
-    /** Heute/Morgen (Kopf, Wer-Zeile, Punkte) + Rest der Woche (Tag, Punkte) als gestylter Text. */
-    static CharSequence structured(JSONObject root, int maxLines, int ink, int dim, int accent) {
+    /** Heute/Morgen (Kopf, Wer-Zeile, Punkte) + Rest der Woche (Tag, Punkte) als Zeilenliste. */
+    private static List<Row> structured(JSONObject root, int maxLines, int ink, int dim, int accent) {
         Out o = new Out(Math.max(1, maxLines - 1)); // eine Zeile Reserve für „… mehr in der App“
         JSONArray home = root.optJSONArray("home");
         if (home != null) {
             for (int i = 0; i < home.length(); i++) {
                 JSONObject hd = home.optJSONObject(i);
                 if (hd == null) continue;
-                o.head(hd.optString("head", ""), ink, 1.05f);
+                String day = "day/" + hd.optString("date");
+                o.head(hd.optString("head", ""), ink, 1.05f, day);
                 if (o.cut) break;
                 String who = hd.has("whoNote") ? hd.optString("whoNote", "") : hd.optString("who", ""); // nur Abweichungen vom Büro
-                if (!who.isEmpty()) o.add(who, dim, false, 0.9f);
-                bullets(o, hd.optJSONArray("lines"), ink, dim, accent);
+                if (!who.isEmpty()) o.add(who, dim, false, 0.9f, day);
+                bullets(o, hd.optJSONArray("lines"), day, ink, dim, accent);
             }
         }
         JSONArray week = root.optJSONArray("week");
         if (week != null && week.length() > 0) {
-            if (!o.cut) o.head(root.optString("weekTitle", "Diese Woche"), ink, 1.05f);
+            if (!o.cut) o.head(root.optString("weekTitle", "Diese Woche"), ink, 1.05f, "today");
             for (int i = 0; i < week.length() && !o.cut; i++) {
                 JSONObject wd = week.optJSONObject(i);
                 if (wd == null) continue;
-                o.head(wd.optString("head", ""), dim, 0.95f);
+                String day = "day/" + wd.optString("date");
+                o.head(wd.optString("head", ""), dim, 0.95f, day);
                 if (o.cut) break;
-                bullets(o, wd.optJSONArray("lines"), ink, dim, accent);
+                bullets(o, wd.optJSONArray("lines"), day, ink, dim, accent);
             }
         }
-        if (o.cut) {
-            o.lines--; // Reserve-Zeile freigeben
-            o.add("… mehr in der App", dim, false, 0.9f);
-        }
-        return o.sb;
+        if (o.cut) o.rows.add(new Row("… mehr in der App", dim, false, 0.9f, "home")); // nutzt die Reserve-Zeile
+        return o.rows;
     }
 
-    private static void bullets(Out o, JSONArray ls, int ink, int dim, int accent) {
+    private static void bullets(Out o, JSONArray ls, String day, int ink, int dim, int accent) {
         if (ls == null) return;
         for (int j = 0; j < ls.length(); j++) {
             JSONObject ln = ls.optJSONObject(j);
             if (ln == null) continue;
             String t = ln.optString("text", "");
             boolean quiet = t.endsWith("nichts Besonderes.");
-            o.add((quiet ? "   " : "  •  ") + t, ln.optBoolean("alert", false) ? accent : quiet ? dim : ink, false, 1f);
+            o.add((quiet ? "   " : "  •  ") + t, ln.optBoolean("alert", false) ? accent : quiet ? dim : ink, false, 1f, ln.optString("link", day));
         }
     }
 }

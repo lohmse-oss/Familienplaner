@@ -1,4 +1,4 @@
-export type Tab = 'home' | 'cal' | 'shop' | 'more' | 'tasks' | 'birthdays' | 'settings' | 'lists' | 'facts' | 'meals';
+export type Tab = 'home' | 'cal' | 'shop' | 'more' | 'tasks' | 'birthdays' | 'settings' | 'lists' | 'facts' | 'meals' | 'notes';
 
 export type Link =
   | { type: 'tab'; tab: Tab }
@@ -7,10 +7,10 @@ export type Link =
   | { type: 'new'; what: 'event' | 'task' | 'shop' };
 
 export const SCHEME = 'de.familie.planer://';
-const TABS: Tab[] = ['home', 'cal', 'shop', 'more', 'tasks', 'birthdays', 'settings', 'lists', 'facts', 'meals'];
+const TABS: Tab[] = ['home', 'cal', 'shop', 'more', 'tasks', 'birthdays', 'settings', 'lists', 'facts', 'meals', 'notes'];
 
 /**
- * Direktlinks aus Widget-Kreisen und Launcher-Schnellaktionen:
+ * Direktlinks aus Homescreen-Widgets und Launcher-Schnellaktionen:
  *   de.familie.planer://shop · tasks · today · day/2027-07-12 · new/event · new/task · new/shop
  */
 export function parseLink(url: string): Link | null {

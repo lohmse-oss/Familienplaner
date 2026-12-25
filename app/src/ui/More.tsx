@@ -1,4 +1,5 @@
 import type { Tab } from '../nav';
+import { openNoteCount } from '../core/notes';
 import { fmtShort, today } from '../core/dates';
 import { useStore } from '../store';
 import { Ic, type IconName } from './icons';
@@ -19,14 +20,15 @@ function nextBirthday(list: { title?: string; start: string }[], t: string) {
  * Einstellungen, Zugriff, Abgleich und Versionsinfo liegen unter dem Zahnrad in der Kopfzeile.
  */
 export function More({ go }: { go: (t: Tab) => void }) {
-  const { items, readOnly } = useStore();
+  const { items, readOnly, settings } = useStore();
   const t0 = today();
   const py = Number(t0.slice(0, 4));
   const bdays = items.filter((i) => i.kind === 'birthday' && !i.deleted);
   const nb = nextBirthday(bdays, t0);
-  const activeLists = items.filter((i) => i.kind === 'list' && !i.deleted && !i.template && !i.shopList).length; // Einkaufslisten zählen nicht
+  const activeLists = items.filter((i) => i.kind === 'list' && !i.deleted && !i.template && !i.shopList && !i.noteList).length; // Einkaufs- und Notizlisten zählen nicht
   const facts = items.filter((i) => i.kind === 'fact' && !i.deleted && !(readOnly && i.private)).length;
   const overdue = overdueCount(items, t0);
+  const notes = openNoteCount(items, settings.me);
 
   const groups: { title: string; rows: { tab: Tab; icon: IconName; title: string; sub: string }[] }[] = [
     {
@@ -39,6 +41,7 @@ export function More({ go }: { go: (t: Tab) => void }) {
       title: 'Organisieren',
       rows: [
         { tab: 'tasks', icon: 'tasks', title: 'Aufgaben', sub: overdue ? `${overdue} überfällig · Fristen & wiederkehrend` : 'Fristen & wiederkehrend' },
+        ...(readOnly ? [] : [{ tab: 'notes' as Tab, icon: 'note' as IconName, title: 'Notizen', sub: notes ? `${notes} offen · Ideen ohne Termin` : 'Geschenkideen & Co.' }]),
         { tab: 'lists', icon: 'listcheck', title: 'Checklisten', sub: activeLists ? `${activeLists} aktiv · Packlisten & Vorlagen` : 'Packlisten & Vorlagen' },
         { tab: 'facts', icon: 'folder', title: 'Infomappe', sub: facts ? `${facts} Karte${facts === 1 ? '' : 'n'}` : 'Kinderarzt, Kita, Größen …' },
       ],

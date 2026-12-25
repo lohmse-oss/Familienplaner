@@ -9,6 +9,7 @@
     <string name="widget_standard_description">Inhalt der Startseite (Heute/Morgen mit Einträgen), Betreuung, Einkauf und Aufgaben als Text-Kachel</string>
     <string name="widget_standard_shop">Einkaufsliste</string>
     <string name="widget_standard_tasks">Aufgaben</string>
+    <string name="widget_standard_notes">Notizen</string>
     <string name="shortcut_today_short">Heute</string>
     <string name="shortcut_today_long">Kalender: heute</string>
     <string name="shortcut_event_short">Neuer Termin</string>
