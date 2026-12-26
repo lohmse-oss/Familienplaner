@@ -58,8 +58,16 @@ export const FACT_CAT_LABEL: Record<FactCat, string> = {
 };
 export type Mode = 'homeoffice' | 'vacation' | 'trip';
 export type EventSub = 'arzt' | 'schule' | 'feier' | 'sport' | 'freizeit' | 'sonstiges';
-export type Recur = 'weekly' | 'monthly';
-export const RECUR_LABEL: Record<Recur, string> = { weekly: 'wöchentlich', monthly: 'monatlich' };
+export type Recur = 'weekly' | '2weeks' | 'monthly' | 'monthly-last' | 'monthly-nth' | 'quarterly' | 'yearly';
+export const RECUR_LABEL: Record<Recur, string> = {
+  weekly: 'wöchentlich',
+  '2weeks': 'alle 2 Wochen',
+  monthly: 'monatlich (am selben Tag)',
+  'monthly-last': 'monatlich (letzter Wochentag)',
+  'monthly-nth': 'monatlich (nth Wochentag)',
+  quarterly: 'vierteljährlich',
+  yearly: 'jährlich',
+};
 
 export interface Item {
   id: string;
@@ -87,6 +95,7 @@ export interface Item {
   link?: string; // event/info: Webadresse
   contact?: string; // event/info: Kontakt / Telefon
   recur?: Recur; // event: Wiederholung (start = erstes Vorkommen; end leer = ohne Serienende)
+  nth?: number; // event mit recur=monthly-nth: n-ter Wochentag des Monats (1–4; 5 = letzter)
   every?: Every; // task: wiederkehrend – Abhaken setzt die nächste Fälligkeit
   lead?: Lead; // task: Frist mit Vorlauf (start = Ablauf-/Stichtag); bis zum Vorlauf „vorgemerkt“
   ask?: Ask; // event/task: Übernahme-Anfrage an den Partner

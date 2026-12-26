@@ -32,7 +32,8 @@ export interface IcsInvite {
   link?: string;
   note?: string;
   persons?: string[]; // aufgelöste Namen
-  recur?: 'weekly' | 'monthly';
+  recur?: 'weekly' | '2weeks' | 'monthly' | 'monthly-last' | 'monthly-nth' | 'quarterly' | 'yearly';
+  nth?: number;
 }
 
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
@@ -86,7 +87,35 @@ export function toIcs(v: IcsInvite, now = new Date()): string {
     lines.push(`DTSTART;VALUE=DATE:${v.start.replace(/-/g, '')}`);
     lines.push(`DTEND;VALUE=DATE:${addDays(v.end, 1).replace(/-/g, '')}`); // Allday: DTEND ist exklusiv
   }
-  if (v.recur) lines.push(`RRULE:FREQ=${v.recur === 'weekly' ? 'WEEKLY' : 'MONTHLY'}`);
+  if (v.recur) {
+    const WD_ICS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+    const dowIcs = WD_ICS[new Date(v.start + 'T00:00:00Z').getUTCDay()];
+    switch (v.recur) {
+      case 'weekly':
+        lines.push('RRULE:FREQ=WEEKLY');
+        break;
+      case '2weeks':
+        lines.push('RRULE:FREQ=WEEKLY;INTERVAL=2');
+        break;
+      case 'monthly':
+        lines.push('RRULE:FREQ=MONTHLY');
+        break;
+      case 'monthly-last':
+        lines.push(`RRULE:FREQ=MONTHLY;BYDAY=${dowIcs};BYSETPOS=-1`);
+        break;
+      case 'monthly-nth': {
+        const n = v.nth ?? 1;
+        lines.push(`RRULE:FREQ=MONTHLY;BYDAY=${dowIcs};BYSETPOS=${n === 5 ? -1 : n}`);
+        break;
+      }
+      case 'quarterly':
+        lines.push('RRULE:FREQ=MONTHLY;INTERVAL=3');
+        break;
+      case 'yearly':
+        lines.push('RRULE:FREQ=YEARLY');
+        break;
+    }
+  }
   lines.push(`SUMMARY:${esc(v.title)}`);
   if (v.place) lines.push(`LOCATION:${esc(v.place)}`);
   if (v.contact) lines.push(`CONTACT:${esc(v.contact)}`);
