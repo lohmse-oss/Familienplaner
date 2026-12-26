@@ -265,8 +265,18 @@ export function EditSheet({ initial, onClose, onCopy }: { initial: Partial<Item>
             <Chips<string>
               options={[{ value: '', label: 'keine' }, ...(Object.keys(RECUR_LABEL) as Recur[]).map((r) => ({ value: r, label: RECUR_LABEL[r] }))]}
               value={[d.recur ?? '']}
-              onChange={(v) => set({ recur: (v[0] || undefined) as Recur | undefined, end: d.start })}
+              onChange={(v) => set({ recur: (v[0] || undefined) as Recur | undefined, nth: v[0] === 'monthly-nth' ? (d.nth ?? 1) : undefined, end: d.start })}
             />
+            {d.recur === 'monthly-nth' && (
+              <>
+                <label>Welcher Wochentag im Monat?</label>
+                <Chips<number>
+                  options={[1, 2, 3, 4, 5].map((n) => ({ value: n, label: n === 5 ? 'letzter' : `${n}.` }))}
+                  value={[d.nth ?? 1]}
+                  onChange={(v) => set({ nth: v[0] })}
+                />
+              </>
+            )}
             {d.recur && d.end <= d.start && <p class="hint">Ohne Enddatum wiederholt sich der Termin bis zum Anzeigelimit (400 Tage ab erstem Vorkommen).</p>}
             {!readOnly && (
               <>

@@ -82,6 +82,40 @@ function valid(i: unknown): i is Incoming {
   );
 }
 
+/* ---------- SSE: Echtzeit-Push bei Änderungen (ersetzt 15-Min-Polling) ---------- */
+const sseClients = new Set<ReadableStreamDefaultController<Uint8Array>>();
+const sseEnc = new TextEncoder();
+function broadcastChange(): void {
+  if (!sseClients.size) return;
+  const msg = `event: change\ndata: ${Date.now()}\n\n`;
+  for (const c of sseClients) {
+    try {
+      c.enqueue(sseEnc.encode(msg));
+    } catch {
+      sseClients.delete(c);
+    }
+  }
+}
+function eventsStream(): Response {
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      sseClients.add(c);
+      c.enqueue(sseEnc.encode(`event: hello\ndata: ${Date.now()}\n\n`));
+    },
+    cancel(c) {
+      sseClients.delete(c);
+    },
+  });
+  return new Response(stream, {
+    headers: {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+      ...CORS,
+    },
+  });
+}
+
 /** Abgleich: Client schickt geänderte Einträge + letzte bekannte Revision, bekommt alles Neuere zurück. */
 async function sync(req: Request, env: Env, role: Role): Promise<Response> {
   let body: { since?: number; items?: unknown[] };
@@ -112,9 +146,11 @@ async function sync(req: Request, env: Env, role: Role): Promise<Response> {
     if (stmts.length) {
       try {
         await env.DB.batch(stmts);
+        broadcastChange();
       } catch {
         // UNIQUE(rev) verletzt durch parallelen Sync -> einmal mit frischen Revisionen wiederholen
         await env.DB.batch(await build());
+        broadcastChange();
       }
     }
   }
@@ -239,7 +275,7 @@ export async function handle(req: Request, env: Env, f: typeof fetch = fetch): P
   const url = new URL(req.url);
   if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, app: 'familienplaner' });
 
-  const role = roleOf(req.headers.get('x-family-code') ?? '', env);
+  const role = roleOf(req.headers.get('x-family-code') ?? url.searchParams.get('code') ?? '', env);
   if (!role) {
     const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
     if (tooManyFails(ip)) return json({ error: 'zu viele Fehlversuche – kurz warten' }, 429);
@@ -247,6 +283,7 @@ export async function handle(req: Request, env: Env, f: typeof fetch = fetch): P
   }
 
   if (url.pathname === '/api/sync' && req.method === 'POST') return sync(req, env, role);
+  if (url.pathname === '/api/events' && req.method === 'GET') return eventsStream();
   if (url.pathname === '/api/invite' && req.method === 'POST') return invite(req, env, role);
   if (url.pathname === '/api/holidays' && req.method === 'GET') return holidays(env, f);
   return json({ error: 'nicht gefunden' }, 404);

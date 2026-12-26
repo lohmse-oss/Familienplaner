@@ -659,5 +659,23 @@ export function startBackgroundSync() {
   void sync();
   setInterval(() => document.visibilityState === 'visible' && void sync(), 60_000);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void sync());
+  startSse();
   scheduleSoon();
+}
+
+let sse: EventSource | undefined;
+function startSse() {
+  if (sse || !settings.server || !settings.code) return;
+  try {
+    sse = new EventSource(`${settings.server.replace(/\/+$/, '')}/api/events?code=${encodeURIComponent(settings.code)}`);
+  } catch {
+    return;
+  }
+  // EventSource kann keine Custom Headers setzen – Code geht als Query-Parameter (Worker akzeptiert beides)
+  sse.addEventListener('change', () => void sync());
+  sse.onerror = () => {
+    sse?.close();
+    sse = undefined;
+    setTimeout(startSse, 30_000);
+  };
 }
