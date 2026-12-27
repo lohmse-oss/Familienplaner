@@ -65,6 +65,19 @@
                 android:resource="@xml/widget_standard_info" />
         </receiver>
 
+        <!-- Widget-Aktualisierung auch ohne App-Start: Boot, Datums-/Zeitwechsel, 30-Min-Alarm -->
+        <receiver
+            android:name=".FamilyWidgetAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="de.familie.planer.action.WIDGET_REFRESH" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

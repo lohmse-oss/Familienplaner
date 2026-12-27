@@ -36,13 +36,13 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
     public void onUpdate(Context context, AppWidgetManager manager, int[] appWidgetIds) {
         for (int id : appWidgetIds) {
             Bundle opts = manager.getAppWidgetOptions(id);
-            manager.updateAppWidget(id, build(context, opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) : 0));
+            manager.updateAppWidget(id, build(context, opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) : 0, opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) : 0));
         }
     }
 
     @Override
     public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int appWidgetId, Bundle newOptions) {
-        manager.updateAppWidget(appWidgetId, build(context, newOptions != null ? newOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) : 0));
+        manager.updateAppWidget(appWidgetId, build(context, newOptions != null ? newOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) : 0, newOptions != null ? newOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) : 0));
     }
 
     public static void refreshAll(Context ctx) {
@@ -50,15 +50,15 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
         int[] ids = manager.getAppWidgetIds(new ComponentName(ctx, FamilyWidgetStandardProvider.class));
         if (ids == null) return;
         for (int id : ids) {
-            // echte Höhe mitgeben – sonst fällt das Widget nach jedem Datenupdate auf wenige Zeilen zurück
+            // echte Höhe und Breite mitgeben – sonst fällt das Widget nach jedem Datenupdate auf wenige Zeilen zurück
             Bundle opts = manager.getAppWidgetOptions(id);
-            manager.updateAppWidget(id, build(ctx, opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) : 0));
+            manager.updateAppWidget(id, build(ctx, opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) : 0, opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) : 0));
         }
     }
 
-    static RemoteViews build(Context ctx, int heightDp) {
+    static RemoteViews build(Context ctx, int heightDp, int widthDp) {
         try {
-            return buildInner(ctx, heightDp);
+            return buildInner(ctx, heightDp, widthDp);
         } catch (Exception e) {
             // nie "Widget kann nicht geladen werden" riskieren – Fallback-Kachel
             RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_standard);
@@ -76,7 +76,7 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
         }
     }
 
-    private static RemoteViews buildInner(Context ctx, int heightDp) {
+    private static RemoteViews buildInner(Context ctx, int heightDp, int widthDp) {
         String style = "dark";
         JSONObject root = null;
         try {
@@ -164,16 +164,25 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
         // Platz: Kopfzeile + Heute-Zeile + untere Reihe ≈ 104 dp, jede Textzeile ≈ 19 dp * scale + 2 dp Abstand
         int maxLines = heightDp > 0 ? Math.max(3, Math.min(40, (int) ((heightDp - 104) / (19.0 * scale + 2)))) : 8;
         v.removeAllViews(R.id.widget_home); // beim Neuzeichnen nichts doppelt anhängen
+        v.removeAllViews(R.id.widget_col_today);
+        v.removeAllViews(R.id.widget_col_tomorrow);
+        boolean twoCols = widthDp >= 320; // breites Widget: Heute und Morgen nebeneinander
+        if (twoCols) {
+            v.setViewVisibility(R.id.widget_columns, View.VISIBLE);
+            v.setViewVisibility(R.id.widget_home, View.GONE);
+        } else {
+            v.setViewVisibility(R.id.widget_columns, View.GONE);
+            v.setViewVisibility(R.id.widget_home, View.VISIBLE);
+        }
         if (root != null) {
-            for (Row r : structured(root, maxLines, ink, dim, accent)) {
-                RemoteViews line = new RemoteViews(ctx.getPackageName(), R.layout.widget_std_line);
-                SpannableString text = new SpannableString(r.text);
-                if (r.bold) text.setSpan(new StyleSpan(Typeface.BOLD), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                line.setTextViewText(R.id.widget_line, text);
-                line.setTextColor(R.id.widget_line, r.color);
-                line.setTextViewTextSize(R.id.widget_line, TypedValue.COMPLEX_UNIT_SP, 13f * scale * r.size);
-                line.setOnClickPendingIntent(R.id.widget_line, open(ctx, r.link));
-                v.addView(R.id.widget_home, line);
+            List<Row> rows = structured(root, maxLines, ink, dim, accent);
+            // Zweispaltig: erste Hälfte (Heute+Morgen-Köpfe und deren Zeilen) splitten an den Abschnittsköpfen
+            if (twoCols) {
+                int split = splitAtSecondHead(rows);
+                addRows(v, R.id.widget_col_today, rows.subList(0, split), ctx, scale, ink);
+                addRows(v, R.id.widget_col_tomorrow, rows.subList(split, rows.size()), ctx, scale, ink);
+            } else {
+                addRows(v, R.id.widget_home, rows, ctx, scale, ink);
             }
         }
 
@@ -197,6 +206,29 @@ public class FamilyWidgetStandardProvider extends AppWidgetProvider {
     private static PendingIntent open(Context ctx, String link) {
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("de.familie.planer://" + link), ctx, MainActivity.class);
         return PendingIntent.getActivity(ctx, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /** Zeilen in einen Container hängen (RemoteViews: addView). */
+    private static void addRows(RemoteViews v, int containerId, List<Row> rows, Context ctx, float scale, int ink) {
+        for (Row r : rows) {
+            RemoteViews line = new RemoteViews(ctx.getPackageName(), R.layout.widget_std_line);
+            SpannableString text = new SpannableString(r.text);
+            if (r.bold) text.setSpan(new StyleSpan(Typeface.BOLD), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            line.setTextViewText(R.id.widget_line, text);
+            line.setTextColor(R.id.widget_line, r.color);
+            line.setTextViewTextSize(R.id.widget_line, TypedValue.COMPLEX_UNIT_SP, 13f * scale * r.size);
+            line.setOnClickPendingIntent(R.id.widget_line, open(ctx, r.link));
+            v.addView(containerId, line);
+        }
+    }
+
+    /** Index des zweiten Abschnittskopfes („Morgen, …“ bzw. erster Rest-der-Woche-Tag) – Split für zweispaltig. */
+    private static int splitAtSecondHead(List<Row> rows) {
+        int heads = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i).bold && ++heads == 2) return i;
+        }
+        return rows.size();
     }
 
     /** Eine Widget-Zeile mit Stil und Sprungziel. */
