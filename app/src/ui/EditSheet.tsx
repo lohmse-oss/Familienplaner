@@ -76,7 +76,8 @@ export function KindPicker({ onPick, onClose, onShop }: { onPick: (k: Kind) => v
 }
 
 export function EditSheet({ initial, onClose, onCopy }: { initial: Partial<Item> & { kind: Kind }; onClose: () => void; onCopy?: (copy: Partial<Item> & { kind: Kind }) => void }) {
-  const { settings, readOnly } = useStore();
+  const { settings, readOnly: ro } = useStore();
+  const readOnly = ro || !!initial.source; // externe Kalender-Einträge sind schreibgeschützt
   const isNew = !initial.id;
   const k = initial.kind;
   // Entwurf wird laufend gesichert: Wechselt man kurz in eine andere App und Android startet den Planer neu, ist die Eingabe noch da.

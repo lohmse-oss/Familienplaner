@@ -3,7 +3,7 @@ import type { DayInfo } from '../core/calendar';
 import { dayTag, evText, needsOwner, timeOn } from '../core/calendar';
 import { addDays, ageOn, dow, fmtRange, fmtShort, isoWeek, today, weekStart, WD } from '../core/dates';
 import { relevant, type PersonFilter } from '../core/filter';
-import type { Layers } from '../core/layers';
+import { visibleInfo, type Layers } from '../core/layers';
 import { ALL, PARENTS, PERSONS, type Item, type Kind, type Mode, type PersonId } from '../core/types';
 import { haptic } from '../haptics';
 import { setPresenceRange, updateSettings, useStore } from '../store';
@@ -34,7 +34,7 @@ function filtered(d: DayInfo, f: PersonFilter, L: Layers) {
     needs: childFilter ? d.needs.filter((n) => kids.includes(n.child)) : d.needs,
     cover: d.cover.filter((c) => (childFilter ? relevant(c, f) : true)),
     events: L.events ? d.events.filter((e) => relevant(e, f)) : [],
-    info: L.events ? d.info.filter((i) => relevant(i, f)) : [],
+    info: L.events ? visibleInfo(d, L).filter((i) => relevant(i, f)) : [],
     tasks: L.tasks ? d.tasks.filter((t) => relevant(t, f)) : [],
     birthdays: L.birthdays ? d.birthdays : [],
     warnings: d.warnings,

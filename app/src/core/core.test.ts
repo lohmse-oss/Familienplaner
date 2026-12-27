@@ -744,11 +744,11 @@ describe('Kalender-Ebenen', () => {
     data,
   );
   it('zählt Geburtstage, offene Aufgaben, Termine und Infos am Tag', () => {
-    expect(marksOf(cal.day('2027-07-18'), '2027-07-12')).toEqual({ events: 1, tasks: 1, overdue: false, birthdays: 1, info: 1, total: 4 });
+    expect(marksOf(cal.day('2027-07-18'), '2027-07-12')).toEqual({ events: 1, tasks: 1, overdue: false, birthdays: 1, info: 1, external: 0, total: 4 });
   });
   it('überfällige Aufgaben werden erkannt, abgewählte Ebenen ausgeblendet', () => {
     expect(marksOf(cal.day('2027-07-18'), '2027-07-20').overdue).toBe(true);
-    const m = marksOf(cal.day('2027-07-18'), '2027-07-12', { events: false, tasks: true, birthdays: false });
+    const m = marksOf(cal.day('2027-07-18'), '2027-07-12', { events: false, tasks: true, birthdays: false, external: true });
     expect(m).toMatchObject({ events: 0, info: 0, birthdays: 0, tasks: 1, total: 1 });
   });
 });

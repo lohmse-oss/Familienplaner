@@ -234,3 +234,95 @@ describe('Termineinladung (/api/invite)', () => {
     expect((await call(e, '/api/invite', { method: 'POST', body: body(), ip: '203.0.113.8' })).status).toBe(200); // andere IP nicht betroffen
   });
 });
+
+describe('ICS-Feed-Abos', () => {
+  let e: Env;
+  beforeEach(() => (e = env()));
+
+  const ICS = `BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:event1@schule.de
+SUMMARY:Elternabend
+DTSTART;VALUE=DATE:20270915
+END:VEVENT
+BEGIN:VEVENT
+UID:event2@schule.de
+SUMMARY:Elternsprechtag
+DTSTART;TZID=Europe/Berlin:20270920T160000
+DTEND;TZID=Europe/Berlin:20270920T180000
+END:VEVENT
+END:VCALENDAR`;
+
+  it('GET /api/feeds liefert leere Liste', async () => {
+    const r = await call(e, '/api/feeds');
+    expect(r.status).toBe(200);
+    expect((await r.json() as { feeds: unknown[] }).feeds).toEqual([]);
+  });
+
+  it('POST add: Feed hinzufügen, Duplikat abgelehnt', async () => {
+    const r1 = await call(e, '/api/feeds', { method: 'POST', body: JSON.stringify({ action: 'add', feed: { url: 'https://schule.de/kal.ics', name: 'Schule', enabled: true } }) });
+    expect(r1.status).toBe(200);
+    expect(((await r1.json() as { feeds: unknown[] }).feeds).length).toBe(1);
+    const r2 = await call(e, '/api/feeds', { method: 'POST', body: JSON.stringify({ action: 'add', feed: { url: 'https://schule.de/kal.ics', name: 'Dup', enabled: true } }) });
+    expect(r2.status).toBe(409);
+  });
+
+  it('POST add: ungültige URL abgelehnt', async () => {
+    const r = await call(e, '/api/feeds', { method: 'POST', body: JSON.stringify({ action: 'add', feed: { url: 'keine-url', name: 'x', enabled: true } }) });
+    expect(r.status).toBe(400);
+  });
+
+  it('Lesezugriff darf keine Feeds ändern', async () => {
+    const r = await call(e, '/api/feeds', { method: 'POST', code: 'nurlesen', body: JSON.stringify({ action: 'add', feed: { url: 'https://x.de/a.ics', name: 'x', enabled: true } }) });
+    expect(r.status).toBe(403);
+  });
+
+  it('toggle + remove', async () => {
+    await call(e, '/api/feeds', { method: 'POST', body: JSON.stringify({ action: 'add', feed: { url: 'https://a.de/x.ics', name: 'A', enabled: true } }) });
+    const t = await call(e, '/api/feeds', { method: 'POST', body: JSON.stringify({ action: 'toggle', feed: { url: 'https://a.de/x.ics', name: 'A', enabled: true } }) });
+    const feeds = (await t.json() as { feeds: { enabled: boolean }[] }).feeds;
+    expect(feeds[0].enabled).toBe(false);
+    const rm = await call(e, '/api/feeds', { method: 'POST', body: JSON.stringify({ action: 'remove', feed: { url: 'https://a.de/x.ics', name: 'A', enabled: false } }) });
+    expect(((await rm.json() as { feeds: unknown[] }).feeds).length).toBe(0);
+  });
+
+  it('refreshFeeds parst ICS und speichert Items mit source', async () => {
+    await call(e, '/api/feeds', { method: 'POST', body: JSON.stringify({ action: 'add', feed: { url: 'https://schule.de/kal.ics', name: 'Schule', enabled: true } }) });
+    const fakeFetch = (async (url: string) => new Response(ICS, { status: 200 })) as typeof fetch;
+    const { refreshFeeds } = await import('./index');
+    const results = await refreshFeeds(e, fakeFetch);
+    expect(results.length).toBe(1);
+    expect(results[0].added).toBe(2);
+    // Items wurden gespeichert und tauchen beim Sync auf
+    const sync = await call(e, '/api/sync', { method: 'POST', body: JSON.stringify({ since: 0, items: [] }) });
+    const data = await sync.json() as { items: { id: string; source?: string; kind: string; title?: string }[] };
+    const feedItems = data.items.filter((i) => i.source === 'ics:https://schule.de/kal.ics');
+    expect(feedItems.length).toBe(2);
+    expect(feedItems.every((i) => i.kind === 'info')).toBe(true);
+    expect(feedItems.map((i) => i.title).sort()).toEqual(['Elternabend', 'Elternsprechtag']);
+  });
+
+  it('refreshFeeds löscht nicht mehr vorhandene Feed-Einträge', async () => {
+    await call(e, '/api/feeds', { method: 'POST', body: JSON.stringify({ action: 'add', feed: { url: 'https://schule.de/kal.ics', name: 'Schule', enabled: true } }) });
+    const { refreshFeeds } = await import('./index');
+    const full = (async () => new Response(ICS, { status: 200 })) as typeof fetch;
+    await refreshFeeds(e, full);
+    // Feed ändert sich: nur noch 1 Event
+    const reduced = (async () => new Response(ICS.split('BEGIN:VEVENT')[0] + 'BEGIN:VEVENT\nUID:event1@schule.de\nSUMMARY:Elternabend\nDTSTART;VALUE=DATE:20270915\nEND:VEVENT\nEND:VCALENDAR', { status: 200 })) as typeof fetch;
+    const r = await refreshFeeds(e, reduced);
+    expect(r[0].removed).toBe(1);
+    const sync = await call(e, '/api/sync', { method: 'POST', body: JSON.stringify({ since: 0, items: [] }) });
+    const data = await sync.json() as { items: { source?: string }[] };
+    expect(data.items.filter((i) => i.source === 'ics:https://schule.de/kal.ics').length).toBe(1);
+  });
+
+  it('refreshFeeds ignoriert deaktivierte Feeds', async () => {
+    await call(e, '/api/feeds', { method: 'POST', body: JSON.stringify({ action: 'add', feed: { url: 'https://schule.de/kal.ics', name: 'Schule', enabled: true } }) });
+    await call(e, '/api/feeds', { method: 'POST', body: JSON.stringify({ action: 'toggle', feed: { url: 'https://schule.de/kal.ics', name: 'Schule', enabled: true } }) });
+    const { refreshFeeds } = await import('./index');
+    const fakeFetch = (async () => new Response(ICS, { status: 200 })) as typeof fetch;
+    const results = await refreshFeeds(e, fakeFetch);
+    expect(results.length).toBe(0);
+  });
+});

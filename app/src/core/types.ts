@@ -111,6 +111,7 @@ export interface Item {
   qty?: string; // shop: Menge, z. B. „2×“, „500 g“
   shopCat?: ShopCat; // shop: Gang/Abteilung (fehlt = automatisch aus dem Namen)
   ignore?: boolean; // cover: Betreuungsbedarf bewusst ignorieren (keine Ampel, kein Hinweis)
+  source?: string; // externer Kalender (ICS-Feed): "ics:<url>" – schreibgeschützt in der App
 }
 
 /** Gänge im Laden – Reihenfolge = Sortierung der Einkaufsliste. */
