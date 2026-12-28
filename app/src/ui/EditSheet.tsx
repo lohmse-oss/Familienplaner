@@ -76,7 +76,8 @@ export function KindPicker({ onPick, onClose, onShop }: { onPick: (k: Kind) => v
 }
 
 export function EditSheet({ initial, onClose, onCopy }: { initial: Partial<Item> & { kind: Kind }; onClose: () => void; onCopy?: (copy: Partial<Item> & { kind: Kind }) => void }) {
-  const { settings, readOnly } = useStore();
+  const { settings, readOnly: ro } = useStore();
+  const readOnly = ro || !!initial.source; // externe Kalender-Einträge sind schreibgeschützt
   const isNew = !initial.id;
   const k = initial.kind;
   // Entwurf wird laufend gesichert: Wechselt man kurz in eine andere App und Android startet den Planer neu, ist die Eingabe noch da.
@@ -265,8 +266,18 @@ export function EditSheet({ initial, onClose, onCopy }: { initial: Partial<Item>
             <Chips<string>
               options={[{ value: '', label: 'keine' }, ...(Object.keys(RECUR_LABEL) as Recur[]).map((r) => ({ value: r, label: RECUR_LABEL[r] }))]}
               value={[d.recur ?? '']}
-              onChange={(v) => set({ recur: (v[0] || undefined) as Recur | undefined, end: d.start })}
+              onChange={(v) => set({ recur: (v[0] || undefined) as Recur | undefined, nth: v[0] === 'monthly-nth' ? (d.nth ?? 1) : undefined, end: d.start })}
             />
+            {d.recur === 'monthly-nth' && (
+              <>
+                <label>Welcher Wochentag im Monat?</label>
+                <Chips<string>
+                  options={[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: n === 5 ? 'letzter' : `${n}.` }))}
+                  value={[String(d.nth ?? 1)]}
+                  onChange={(v) => set({ nth: Number(v[0] ?? 1) })}
+                />
+              </>
+            )}
             {d.recur && d.end <= d.start && <p class="hint">Ohne Enddatum wiederholt sich der Termin bis zum Anzeigelimit (400 Tage ab erstem Vorkommen).</p>}
             {!readOnly && (
               <>

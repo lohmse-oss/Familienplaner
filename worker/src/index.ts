@@ -1,5 +1,5 @@
 import { annotateChanges } from '../../app/src/core/describe';
-import { toIcs } from '../../app/src/core/ics';
+import { toIcs, parseIcs } from '../../app/src/core/ics';
 import { inviteMail, validInvite, type InvitePayload } from '../../app/src/core/invite';
 import type { Item } from '../../app/src/core/types';
 
@@ -82,6 +82,40 @@ function valid(i: unknown): i is Incoming {
   );
 }
 
+/* ---------- SSE: Echtzeit-Push bei Änderungen (ersetzt 15-Min-Polling) ---------- */
+const sseClients = new Set<ReadableStreamDefaultController<Uint8Array>>();
+const sseEnc = new TextEncoder();
+function broadcastChange(): void {
+  if (!sseClients.size) return;
+  const msg = `event: change\ndata: ${Date.now()}\n\n`;
+  for (const c of sseClients) {
+    try {
+      c.enqueue(sseEnc.encode(msg));
+    } catch {
+      sseClients.delete(c);
+    }
+  }
+}
+function eventsStream(): Response {
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      sseClients.add(c);
+      c.enqueue(sseEnc.encode(`event: hello\ndata: ${Date.now()}\n\n`));
+    },
+    cancel(c) {
+      sseClients.delete(c);
+    },
+  });
+  return new Response(stream, {
+    headers: {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+      ...CORS,
+    },
+  });
+}
+
 /** Abgleich: Client schickt geänderte Einträge + letzte bekannte Revision, bekommt alles Neuere zurück. */
 async function sync(req: Request, env: Env, role: Role): Promise<Response> {
   let body: { since?: number; items?: unknown[] };
@@ -112,9 +146,11 @@ async function sync(req: Request, env: Env, role: Role): Promise<Response> {
     if (stmts.length) {
       try {
         await env.DB.batch(stmts);
+        broadcastChange();
       } catch {
         // UNIQUE(rev) verletzt durch parallelen Sync -> einmal mit frischen Revisionen wiederholen
         await env.DB.batch(await build());
+        broadcastChange();
       }
     }
   }
@@ -234,12 +270,134 @@ async function holidays(env: Env, f: typeof fetch): Promise<Response> {
   }
 }
 
+/* ---------- ICS-Feed-Abos (externe Kalender, read-only) ---------- */
+export interface Feed {
+  url: string;
+  name: string;
+  enabled: boolean;
+}
+
+const FEEDS_KEY = 'ics_feeds';
+const FEED_ITEM_PREFIX = 'ics:';
+
+async function getFeeds(env: Env): Promise<Feed[]> {
+  const row = await env.DB.prepare('SELECT v FROM kv WHERE k = ?1').bind(FEEDS_KEY).first<{ v: string }>();
+  if (!row) return [];
+  try {
+    const parsed = JSON.parse(row.v);
+    return Array.isArray(parsed) ? (parsed as Feed[]).filter((x) => x && typeof x.url === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveFeeds(env: Env, feeds: Feed[]): Promise<void> {
+  await env.DB.prepare('INSERT INTO kv (k, v, ts) VALUES (?1, ?2, ?3) ON CONFLICT(k) DO UPDATE SET v = excluded.v, ts = excluded.ts')
+    .bind(FEEDS_KEY, JSON.stringify(feeds), Date.now())
+    .run();
+}
+
+async function feedsApi(req: Request, env: Env, role: Role, url: URL): Promise<Response> {
+  if (role !== 'write') return json({ error: 'Nur Vollzugriff', role }, 403);
+  if (req.method === 'GET') return json({ feeds: await getFeeds(env) });
+  if (req.method === 'POST') {
+    let body: { action?: string; feed?: Feed };
+    try {
+      body = await req.json();
+    } catch {
+      return json({ error: 'ungültiges JSON' }, 400);
+    }
+    const feeds = await getFeeds(env);
+    if (body.action === 'add' && body.feed) {
+      const f = body.feed;
+      if (typeof f.url !== 'string' || !/^https?:\/\//.test(f.url) || f.url.length > 500) return json({ error: 'ungültige URL' }, 400);
+      if (feeds.some((x) => x.url === f.url)) return json({ error: 'Feed existiert bereits' }, 409);
+      feeds.push({ url: f.url, name: typeof f.name === 'string' && f.name.trim() ? f.name.trim().slice(0, 100) : f.url, enabled: f.enabled !== false });
+    } else if (body.action === 'toggle' && body.feed) {
+      const i = feeds.findIndex((x) => x.url === body.feed!.url);
+      if (i < 0) return json({ error: 'Feed nicht gefunden' }, 404);
+      feeds[i].enabled = !feeds[i].enabled;
+    } else if (body.action === 'remove' && body.feed) {
+      const i = feeds.findIndex((x) => x.url === body.feed!.url);
+      if (i < 0) return json({ error: 'Feed nicht gefunden' }, 404);
+      feeds.splice(i, 1);
+      // zugehörige Einträge löschen
+      const stale = await env.DB.prepare("SELECT id FROM items WHERE id LIKE ?1").bind(`${FEED_ITEM_PREFIX}%`).all<{ id: string }>();
+      for (const row of stale.results ?? []) {
+        await env.DB.prepare('DELETE FROM items WHERE id = ?1').bind(row.id).run();
+      }
+    } else {
+      return json({ error: 'unbekannte Aktion' }, 400);
+    }
+    await saveFeeds(env, feeds);
+    return json({ feeds });
+  }
+  return json({ error: 'nicht gefunden' }, 404);
+}
+
+/** Alle aktivierten ICS-Feeds abrufen, parsen und als Items mit source="ics:<url>" speichern. */
+export async function refreshFeeds(env: Env, f: typeof fetch = fetch): Promise<{ feed: string; added: number; removed: number; error?: string }[]> {
+  const feeds = (await getFeeds(env)).filter((x) => x.enabled);
+  const results: { feed: string; added: number; removed: number; error?: string }[] = [];
+  const now = Date.now();
+  for (const feed of feeds) {
+    const source = `${FEED_ITEM_PREFIX}${feed.url}`;
+    try {
+      const res = await f(feed.url, { headers: { accept: 'text/calendar, text/plain, */*' } });
+      if (!res.ok) {
+        results.push({ feed: feed.url, added: 0, removed: 0, error: `HTTP ${res.status}` });
+        continue;
+      }
+      const text = await res.text();
+      const events = parseIcs(text);
+      const seenIds = new Set<string>();
+      let rev = Math.max(now, ((await env.DB.prepare('SELECT COALESCE(MAX(rev),0) AS m FROM items').first<{ m: number }>())?.m ?? 0) + 1);
+      const stmts: D1PreparedStatement[] = [];
+      for (const ev of events) {
+        const id = `${source}:${ev.title}:${ev.start}`;
+        seenIds.add(id);
+        const item: Item = {
+          id, kind: 'info', updated: now, start: ev.start, end: ev.end, title: ev.title,
+          time: ev.time, endTime: ev.endTime, note: ev.note, persons: [], source,
+        };
+        stmts.push(
+          env.DB.prepare(
+            `INSERT INTO items (id, data, updated, rev) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated = excluded.updated, rev = excluded.rev
+             WHERE excluded.updated > items.updated`,
+          ).bind(id, JSON.stringify(item), now, rev++),
+        );
+      }
+      const existing = await env.DB.prepare("SELECT id FROM items WHERE json_extract(data, '$.source') = ?1").bind(source).all<{ id: string }>();
+      let removed = 0;
+      for (const row of existing.results ?? []) {
+        if (!seenIds.has(row.id)) {
+          stmts.push(env.DB.prepare('DELETE FROM items WHERE id = ?1').bind(row.id));
+          removed++;
+        }
+      }
+      if (stmts.length) {
+        try {
+          await env.DB.batch(stmts);
+        } catch {
+          await env.DB.batch(stmts); // Retry bei rev-Kollision
+        }
+      }
+      results.push({ feed: feed.url, added: seenIds.size, removed });
+    } catch (e) {
+      results.push({ feed: feed.url, added: 0, removed: 0, error: String(e) });
+    }
+  }
+  if (results.some((r) => r.added > 0 || r.removed > 0)) broadcastChange();
+  return results;
+}
+
 export async function handle(req: Request, env: Env, f: typeof fetch = fetch): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   const url = new URL(req.url);
   if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, app: 'familienplaner' });
 
-  const role = roleOf(req.headers.get('x-family-code') ?? '', env);
+  const role = roleOf(req.headers.get('x-family-code') ?? url.searchParams.get('code') ?? '', env);
   if (!role) {
     const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
     if (tooManyFails(ip)) return json({ error: 'zu viele Fehlversuche – kurz warten' }, 429);
@@ -247,6 +405,8 @@ export async function handle(req: Request, env: Env, f: typeof fetch = fetch): P
   }
 
   if (url.pathname === '/api/sync' && req.method === 'POST') return sync(req, env, role);
+  if (url.pathname === '/api/events' && req.method === 'GET') return eventsStream();
+  if (url.pathname === '/api/feeds') return feedsApi(req, env, role, url);
   if (url.pathname === '/api/invite' && req.method === 'POST') return invite(req, env, role);
   if (url.pathname === '/api/holidays' && req.method === 'GET') return holidays(env, f);
   return json({ error: 'nicht gefunden' }, 404);
@@ -256,5 +416,6 @@ export default {
   fetch: (req: Request, env: Env) => handle(req, env),
   scheduled: async (_e: ScheduledController, env: Env, ctx: ExecutionContext) => {
     ctx.waitUntil(refreshHolidays(env).catch(() => undefined));
+    ctx.waitUntil(refreshFeeds(env).catch(() => undefined));
   },
 } satisfies ExportedHandler<Env>;

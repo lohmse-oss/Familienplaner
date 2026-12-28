@@ -19,6 +19,7 @@ export interface InviteItem {
   link?: string;
   note?: string;
   recur?: Recur;
+  nth?: number;
   persons: string[]; // aufgelöste Namen
 }
 
@@ -45,6 +46,7 @@ export function invitePayload(it: Item, to: string, me: PersonId): InvitePayload
       link: it.link,
       note: it.note,
       recur: it.recur,
+      nth: it.nth,
       persons: it.persons.map((p) => PERSONS[p]?.name ?? p),
     },
   };
@@ -66,7 +68,8 @@ export function validInvite(b: unknown): { ok: true; value: InvitePayload } | { 
   if (it.end < it.start) return { ok: false, error: 'Ende liegt vor dem Start' };
   if (it.time !== undefined && (typeof it.time !== 'string' || !HM.test(it.time))) return { ok: false, error: 'ungültige Start-Uhrzeit' };
   if (it.endTime !== undefined && (typeof it.endTime !== 'string' || !HM.test(it.endTime))) return { ok: false, error: 'ungültige End-Uhrzeit' };
-  if (it.recur !== undefined && it.recur !== 'weekly' && it.recur !== 'monthly') return { ok: false, error: 'ungültige Wiederholung' };
+  if (it.recur !== undefined && !['weekly', '2weeks', 'monthly', 'monthly-last', 'monthly-nth', 'quarterly', 'yearly'].includes(it.recur)) return { ok: false, error: 'ungültige Wiederholung' };
+  if (it.nth !== undefined && (typeof it.nth !== 'number' || it.nth < 1 || it.nth > 5 || !Number.isInteger(it.nth))) return { ok: false, error: 'ungültiger nth-Wert' };
   if (!Array.isArray(it.persons) || it.persons.length > 8 || it.persons.some((p) => typeof p !== 'string' || !p || p.length > 60)) return { ok: false, error: 'ungültige Personen' };
   const limits: [keyof InviteItem, number][] = [['title', 300], ['place', 1000], ['contact', 1000], ['link', 1000], ['note', 4000]];
   for (const [f, max] of limits) {

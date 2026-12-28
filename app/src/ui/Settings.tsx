@@ -5,7 +5,7 @@ import { fmt, today } from '../core/dates';
 import { parseIcs } from '../core/ics';
 import { LEAD_CHOICES, LEAD_LABEL, buildNotices, type DayFreq, type LeadChoice, type NoticeCat } from '../core/notify';
 import { PERSONS, type PersonId } from '../core/types';
-import { batch, newId, saveItem, sync, updateSettings, useStore } from '../store';
+import { batch, newId, saveItem, sync, updateSettings, useStore, listFeeds, addFeed, toggleFeed, removeFeed, type Feed } from '../store';
 import { Chips } from './common';
 import { Ic, type IconName } from './icons';
 
@@ -39,6 +39,22 @@ export function Settings({ focus }: { focus?: string }) {
   const [icsText, setIcsText] = useState('');
   const [icsMsg, setIcsMsg] = useState('');
   const icsFile = useRef<HTMLInputElement>(null);
+  const [feeds, setFeeds] = useState<Feed[]>([]);
+  const [feedUrl, setFeedUrl] = useState('');
+  const [feedName, setFeedName] = useState('');
+  const [feedMsg, setFeedMsg] = useState('');
+  useEffect(() => { if (!readOnly) listFeeds().then(setFeeds).catch(() => {}); }, [readOnly]);
+  const doFeed = async (fn: () => Promise<Feed[]>, okMsg: string) => {
+    try {
+      setFeeds(await fn());
+      setFeedMsg(okMsg);
+      setFeedUrl('');
+      setFeedName('');
+      void sync();
+    } catch (e) {
+      setFeedMsg(e instanceof Error ? e.message : String(e));
+    }
+  };
   const upcoming = buildNotices(cal, new Date(), today(), settings.notifyCats, settings.noticePrefs);
 
   const importIcs = (text: string) => {
@@ -183,6 +199,29 @@ export function Settings({ focus }: { focus?: string }) {
           <input ref={icsFile} type="file" accept=".ics,text/calendar" style={{ display: 'none' }} onChange={async (e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) importIcs(await f.text()); }} />
           {icsMsg && <p class="hint">{icsMsg}</p>}
           <p class="hint">Termine aus der Datei landen als „Termin (Sonstiges)“ – Datum, Uhrzeit, Ort/Notiz werden übernommen.</p>
+
+          <hr style={{ margin: '12px 0', border: 'none', borderTop: '1px solid var(--line)' }} />
+          <label>ICS-Feed abonnieren (URL)</label>
+          <input type="url" inputMode="url" placeholder="https://schule.de/kalender.ics" value={feedUrl} onInput={(e) => setFeedUrl((e.target as HTMLInputElement).value)} />
+          <input type="text" placeholder="Name (z. B. „Schule Ida“)" value={feedName} onInput={(e) => setFeedName((e.target as HTMLInputElement).value)} />
+          <div class="actions">
+            <button class="btn primary" disabled={!feedUrl.trim()} onClick={() => void doFeed(() => addFeed(feedUrl.trim(), feedName.trim() || feedUrl.trim()), 'Feed hinzugefügt – wird beim nächsten Sync aktualisiert.')}>Feed hinzufügen</button>
+          </div>
+          {feedMsg && <p class="hint">{feedMsg}</p>}
+          {feeds.length > 0 && (
+            <div style={{ marginTop: 8 }}>
+              {feeds.map((f) => (
+                <div key={f.url} class="kv" style={{ alignItems: 'center' }}>
+                  <span class="grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.url}>
+                    <b>{f.name}</b> <small class="muted">{f.enabled ? 'aktiv' : 'pausiert'}</small>
+                  </span>
+                  <button class="btn" onClick={() => void doFeed(() => toggleFeed(f.url, f.name, f.enabled), f.enabled ? 'Feed pausiert.' : 'Feed aktiviert.')}>{f.enabled ? 'Pausieren' : 'Aktivieren'}</button>
+                  <button class="btn danger" onClick={() => void doFeed(() => removeFeed(f.url), 'Feed entfernt.')}>Entfernen</button>
+                </div>
+              ))}
+            </div>
+          )}
+          <p class="hint">Feeds werden serverseitig alle 6 Stunden abgerufen und erscheinen als „Event“ im Kalender. Änderungen im externen Kalender landen automatisch per Sync.</p>
         </Group>
       )}
 

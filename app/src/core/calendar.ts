@@ -77,8 +77,38 @@ export function buildCalendar(allItems: Item[], hd: HolidayData): Calendar {
   // Index: Datum → Einträge (Zeiträume werden auf Tage ausgerollt, max. 400 Tage als Schutz vor Fehleingaben).
   // Wiederkehrende Einträge (recur) ohne Serienende laufen bis zum Cap; start ist das erste Vorkommen.
   const CAP = 400;
-  const matchesRecur = (it: Item, d: string) =>
-    !it.recur || (it.recur === 'weekly' ? dow(d) === dow(it.start) : d.slice(8) === it.start.slice(8));
+  const lastDayOfMonth = (d: string) => {
+    const y = Number(d.slice(0, 4));
+    const m = Number(d.slice(5, 7));
+    return new Date(Date.UTC(y, m, 0)).getUTCDate();
+  };
+  const monthDiff = (a: string, b: string) =>
+    (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + (Number(b.slice(5, 7)) - Number(a.slice(5, 7)));
+  const matchesRecur = (it: Item, d: string): boolean => {
+    if (!it.recur) return true;
+    const sDow = dow(it.start);
+    const dDow = dow(d);
+    switch (it.recur) {
+      case 'weekly':
+        return dDow === sDow;
+      case '2weeks':
+        return dDow === sDow && Math.floor(diff(it.start, d) / 7) % 2 === 0;
+      case 'monthly':
+        return d.slice(8) === it.start.slice(8);
+      case 'monthly-last':
+        return dDow === sDow && Number(d.slice(8)) + 7 > lastDayOfMonth(d);
+      case 'monthly-nth': {
+        if (dDow !== sDow) return false;
+        const nth = Math.floor((Number(d.slice(8)) - 1) / 7) + 1;
+        const want = it.nth ?? 1;
+        return want === 5 ? Number(d.slice(8)) + 7 > lastDayOfMonth(d) : nth === want;
+      }
+      case 'quarterly':
+        return d.slice(8) === it.start.slice(8) && monthDiff(it.start, d) % 3 === 0;
+      case 'yearly':
+        return d.slice(5) === it.start.slice(5);
+    }
+  };
   const byDay = new Map<string, Item[]>();
   const birthdays: Item[] = [];
   for (const it of items) {
@@ -160,6 +190,23 @@ export function buildCalendar(allItems: Item[], hd: HolidayData): Calendar {
     for (const e of events) {
       const os = ownersOf(e); // bei mehreren Zuständigen nur warnen, wenn keiner vor Ort ist
       if (os.length && os.every((o) => parents[o]?.away)) warnings.push(`${e.title || 'Termin'}: ${os.map(nameOf).join(' & ')} ${os.length > 1 ? 'sind' : 'ist'} nicht vor Ort`);
+    }
+
+    // Konflikterkennung: Termine mit Uhrzeit, deren Zeitfenster sich überschneiden
+    const timed = events.filter((e) => timeOn(e, date));
+    const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+    for (let i = 0; i < timed.length; i++) {
+      for (let j = i + 1; j < timed.length; j++) {
+        const a = timed[i];
+        const b = timed[j];
+        const aStart = toMin(timeOn(a, date)!);
+        const aEnd = toMin(a.endTime ?? '') || aStart + 60;
+        const bStart = toMin(timeOn(b, date)!);
+        const bEnd = toMin(b.endTime ?? '') || bStart + 60;
+        if (aStart < bEnd && bStart < aEnd) {
+          warnings.push(`Überschneidung: ${a.title || 'Termin'} (${timeOn(a, date)}${a.endTime ? `–${a.endTime}` : ''}) und ${b.title || 'Termin'} (${timeOn(b, date)}${b.endTime ? `–${b.endTime}` : ''})`);
+        }
+      }
     }
 
     const md = date.slice(5);

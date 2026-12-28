@@ -1,5 +1,5 @@
 import { dow, fmt, fmtShort, WD } from './dates';
-import { EVERY_LABEL, LEAD_LABEL, ownerNames, PERSONS, type Item, type PersonId } from './types';
+import { EVERY_LABEL, LEAD_LABEL, ownerNames, PERSONS, RECUR_LABEL, type Item, type PersonId } from './types';
 
 export type Verb = 'new' | 'edit' | 'del';
 
@@ -37,7 +37,7 @@ export function describeChange(it: Item): { verb: Verb; text: string } | null {
       text = it.ignore ? `Betreuung ignoriert (${names(it.persons)}), ${when}` : `Betreuung durch ${t || 'Dritte'}, ${when}`;
       break;
     case 'event':
-      text = `${t || 'Termin'}${it.persons.length ? ` (${names(it.persons)})` : ''}, ${span(it.start, it.recur ? it.start : it.end)}${it.time ? `, ${it.time}${it.endTime ? `–${it.endTime}` : ''}` : ''}${it.place ? `, ${it.place}` : ''}`;
+      text = `${t || 'Termin'}${it.persons.length ? ` (${names(it.persons)})` : ''}, ${span(it.start, it.recur ? it.start : it.end)}${it.recur ? ` (${RECUR_LABEL[it.recur]}${it.recur === 'monthly-nth' ? `, ${it.nth === 5 ? 'letzter' : it.nth + '.'}` : ''})` : ''}${it.time ? `, ${it.time}${it.endTime ? `–${it.endTime}` : ''}` : ''}${it.place ? `, ${it.place}` : ''}`;
       break;
     case 'info':
       text = `Event: ${t || '?'}, ${when}${it.away ? ' (auswärts)' : ''}${it.place ? `, ${it.place}` : ''}`;

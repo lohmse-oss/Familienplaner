@@ -498,9 +498,21 @@ describe('E2E: Urlaubsplanung, Verlauf, Event-Uhrzeit, Wochenkarte, Undo, Monkey
     const { App } = await import('./App');
     const { saveItem, updateSettings } = await import('./store');
     updateSettings({ me: 'sebastian', server: '', code: '' });
-    // +40 Tage: außerhalb der Daten der Vortests, aber innerhalb der ersten 70 Verlaufstage
-    const d = await workday(addDays(today(), 40));
-    const d2 = await workday(addDays(d, 1));
+    // +40 Tage: außerhalb der Daten der Vortests, aber innerhalb der ersten 70 Verlaufstage;
+    // dabei einen Tag ohne Schulferien wählen, damit die Zelle nicht den Feriennamen zeigt
+    const noSchool = async (from: string) => {
+      const { buildCalendar } = await import('./core/calendar');
+      const hd = (await import('./data/holidays.json')).default as never;
+      const c = buildCalendar([], hd);
+      let d = from;
+      for (let i = 0; i < 30; i++) {
+        if (c.day(d).workday && c.day(d).school.length === 0) return d;
+        d = addDays(d, 1);
+      }
+      return d;
+    };
+    const d = await noSchool(addDays(today(), 40));
+    const d2 = await noSchool(addDays(d, 1));
     saveItem({ id: 'v1', kind: 'presence', start: d, end: d, persons: ['sebastian'], mode: 'homeoffice', updated: 0 } as never);
     saveItem({ id: 'v2', kind: 'presence', title: 'Messe', start: d, end: d, persons: ['betty'], mode: 'trip', updated: 0 } as never);
     saveItem({ id: 'v3', kind: 'presence', start: d2, end: d2, persons: ['sebastian'], mode: 'vacation', updated: 0 } as never);

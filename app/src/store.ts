@@ -89,6 +89,8 @@ if (typeof settings.filter === 'string' && settings.filter !== 'all') settings.f
 settings.widgetScale = { nothing: 1.75, standard: 1, circle: 1.75, ...(settings.widgetScale as Partial<typeof settings.widgetScale>) };
 // ältere Versionen: notifyCats ohne neue Kategorien -> Default ergänzen
 settings.notifyCats = { ...ALL_NOTICE_CATS, ...(settings.notifyCats as Partial<NoticeCats>) };
+// ältere Versionen: layers ohne external -> Default ergänzen
+settings.layers = { ...ALL_LAYERS, ...(settings.layers as Partial<Layers>) };
 // ältere Versionen: noticePrefs normalisieren (Default ergänzen, alte numerische Vorlauf-Felder übernehmen)
 settings.noticePrefs = normalizeNoticePrefs(settings.noticePrefs as Partial<NoticePrefs> & Record<string, unknown>);
 applyLook();
@@ -309,7 +311,7 @@ export function resetList(listId: string) {
 
 export function deleteItem(id: string) {
   const cur = items.find((i) => i.id === id);
-  if (!cur) return;
+  if (!cur || cur.source) return; // externe Kalender-Einträge nicht löschbar
   saveItem({ ...cur, deleted: true });
 }
 
@@ -659,5 +661,57 @@ export function startBackgroundSync() {
   void sync();
   setInterval(() => document.visibilityState === 'visible' && void sync(), 60_000);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void sync());
+  startSse();
   scheduleSoon();
+}
+
+/* ---------- ICS-Feed-Abos (externe Kalender) ---------- */
+export interface Feed {
+  url: string;
+  name: string;
+  enabled: boolean;
+}
+
+async function feedApi(action: 'add' | 'toggle' | 'remove', feed?: Feed): Promise<Feed[]> {
+  if (!settings.server || !settings.code) throw new Error('nicht konfiguriert');
+  const res = await fetch(`${settings.server.replace(/\/+$/, '')}/api/feeds`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-family-code': settings.code },
+    body: JSON.stringify({ action, feed }),
+  });
+  if (res.status === 401) throw new Error('Familiencode falsch');
+  if (res.status === 403) throw new Error('Nur Lesezugriff');
+  if (!res.ok) throw new Error(`Server ${res.status}`);
+  const data = (await res.json()) as { feeds: Feed[] };
+  return data.feeds;
+}
+
+export async function listFeeds(): Promise<Feed[]> {
+  if (!settings.server || !settings.code) return [];
+  const res = await fetch(`${settings.server.replace(/\/+$/, '')}/api/feeds`, {
+    headers: { 'x-family-code': settings.code },
+  });
+  if (!res.ok) return [];
+  return ((await res.json()) as { feeds: Feed[] }).feeds;
+}
+
+export const addFeed = (url: string, name: string) => feedApi('add', { url, name, enabled: true });
+export const toggleFeed = (url: string, name: string, enabled: boolean) => feedApi('toggle', { url, name, enabled });
+export const removeFeed = (url: string) => feedApi('remove', { url, name: '', enabled: false });
+
+let sse: EventSource | undefined;
+function startSse() {
+  if (sse || !settings.server || !settings.code) return;
+  try {
+    sse = new EventSource(`${settings.server.replace(/\/+$/, '')}/api/events?code=${encodeURIComponent(settings.code)}`);
+  } catch {
+    return;
+  }
+  // EventSource kann keine Custom Headers setzen – Code geht als Query-Parameter (Worker akzeptiert beides)
+  sse.addEventListener('change', () => void sync());
+  sse.onerror = () => {
+    sse?.close();
+    sse = undefined;
+    setTimeout(startSse, 30_000);
+  };
 }

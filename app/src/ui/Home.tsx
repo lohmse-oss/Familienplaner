@@ -2,6 +2,7 @@ import { addDays, diff, dow, fmt, fmtShort, range, today, WD, WD_LONG } from '..
 import { dayTag, evText, needsOwner, timeOn, type DayInfo } from '../core/calendar';
 import { agenda, weekWindow } from '../core/agenda';
 import { nextGap } from '../core/gaps';
+import type { Layers } from '../core/layers';
 import { ownersOf, PARENTS, PERSONS, type Item, type PersonId } from '../core/types';
 import { isDueSoon } from '../core/recur';
 import { mealOn } from '../core/meals';
@@ -48,8 +49,9 @@ function WhoRow({ d }: { d: DayInfo }) {
 }
 
 /** Einträge eines Tages (Mahlzeit, Feiertag, Betreuung, Termine, Events, Aufgaben, Geburtstage, Warnungen) – für Heute- und Morgen-Karte. */
-function DayLines({ d, date, items, go }: { d: DayInfo; date: string; items: Item[]; go: (t: Tab) => void }) {
+function DayLines({ d, date, items, go, L }: { d: DayInfo; date: string; items: Item[]; go: (t: Tab) => void; L: Layers }) {
   const meal = mealOn(items, date);
+  const info = L.external ? d.info : d.info.filter((i) => !i.source);
   return (
     <>
       {meal && (
@@ -67,7 +69,7 @@ function DayLines({ d, date, items, go }: { d: DayInfo; date: string; items: Ite
         </div>
       ))}
       {d.cover.map((c) => <div key={c.id} class="line cover"><Ic n="hand" size={16} /> Betreuung durch {c.title || 'Dritte'}</div>)}
-      {d.info.map((i) => <div key={i.id} class="line info"><Ic n={i.away ? 'luggage' : 'ticket'} size={16} /> {evText(i, date)}{i.away && <small class="muted"> · auswärts</small>}</div>)}
+      {info.map((i) => <div key={i.id} class="line info"><Ic n={i.away ? 'luggage' : 'ticket'} size={16} /> {evText(i, date)}{i.away && <small class="muted"> · auswärts</small>}{i.source && <small class="muted"> · extern</small>}</div>)}
       {d.tasks.filter((x) => !x.done).map((x) => <div key={x.id} class="line"><TaskCheck t={x} /><Ic n="tasks" size={16} /> {x.title}</div>)}
       {d.birthdays.map((b) => <div key={b.id} class="line"><Ic n="cake" size={16} /> {b.title}</div>)}
       {d.warnings.map((w) => <div key={w} class="line warn"><Ic n="warn" size={16} /> {w}</div>)}
@@ -169,14 +171,14 @@ export function Home({ go, goView, openDay, edit }: { go: (t: Tab) => void; goVi
       <section class="card today-card" onClick={() => openDay(t)}>
         <header class="card-head"><strong>Heute</strong><Pill coverage={d.coverage} /></header>
         <WhoRow d={d} />
-        <DayLines d={d} date={t} items={items} go={go} />
+        <DayLines d={d} date={t} items={items} go={go} L={L} />
         {!busy(d) && <div class="line muted">Heute nichts Besonderes.</div>}
       </section>
 
       <section class="card today-card" onClick={() => openDay(addDays(t, 1))}>
         <header class="card-head"><strong>Morgen</strong><span class="muted small">{WD[dow(addDays(t, 1))]}, {fmtShort(addDays(t, 1))}</span><Pill coverage={tm.coverage} /></header>
         <WhoRow d={tm} />
-        <DayLines d={tm} date={addDays(t, 1)} items={items} go={go} />
+        <DayLines d={tm} date={addDays(t, 1)} items={items} go={go} L={L} />
         {!busy(tm) && <div class="line muted">Morgen nichts Besonderes.</div>}
       </section>
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { evText, type DayInfo } from '../core/calendar';
 import { addDays, dow, fmt, fmtDays, fmtShort, isoWeek, MONTHS, range, today, weekStart, WD } from '../core/dates';
-import { marksOf, type Layers } from '../core/layers';
+import { marksOf, visibleInfo, type Layers } from '../core/layers';
 import { bridgeTips, bridgeYear } from '../core/tips';
 import { ALL, ownersOf, PARENTS, PERSONS, type PersonId } from '../core/types';
 import { useStore } from '../store';
@@ -62,7 +62,7 @@ function DateCell({ d, t, L }: { d: DayInfo; t: string; L: Layers }) {
   const m = marksOf(d, t, L);
   const famEv = L.events ? d.events.filter((e) => !e.persons.length && !e.owner) : [];
   const extra = [
-    ...(L.events ? d.info.map((i) => `${evText(i, d.date)}${i.away ? ' (auswärts)' : ''}`) : []),
+    ...(L.events ? visibleInfo(d, L).map((i) => `${evText(i, d.date)}${i.away ? ' (auswärts)' : ''}`) : []),
     ...famEv.map((e) => evText(e, d.date)),
   ].filter(Boolean) as string[];
   const school = d.school.length && !d.weekend && !d.holiday ? d.school.join(', ') : '';

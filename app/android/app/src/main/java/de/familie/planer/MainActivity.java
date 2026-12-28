@@ -9,5 +9,7 @@ public class MainActivity extends BridgeActivity {
         // Eigenes Plugin: die App schickt die Daten für das Homescreen-Widget
         registerPlugin(FamilyWidgetPlugin.class);
         super.onCreate(savedInstanceState);
+        // Widget-Alarm setzen, damit die Kacheln auch ohne App-Start aktuell bleiben
+        FamilyWidgetAlarmReceiver.scheduleAlarm(this);
     }
 }
