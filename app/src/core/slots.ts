@@ -4,7 +4,7 @@
  * und keine bestehenden Termine mit Uhrzeit liegen.
  */
 import type { Calendar, ParentState } from './calendar';
-import { PARENTS, type Item, type PersonId } from './types';
+import { PARENTS, type PersonId } from './types';
 
 export interface Slot {
   start: string; // HH:MM

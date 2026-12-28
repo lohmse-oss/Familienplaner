@@ -271,10 +271,10 @@ export function EditSheet({ initial, onClose, onCopy }: { initial: Partial<Item>
             {d.recur === 'monthly-nth' && (
               <>
                 <label>Welcher Wochentag im Monat?</label>
-                <Chips<number>
-                  options={[1, 2, 3, 4, 5].map((n) => ({ value: n, label: n === 5 ? 'letzter' : `${n}.` }))}
-                  value={[d.nth ?? 1]}
-                  onChange={(v) => set({ nth: v[0] })}
+                <Chips<string>
+                  options={[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: n === 5 ? 'letzter' : `${n}.` }))}
+                  value={[String(d.nth ?? 1)]}
+                  onChange={(v) => set({ nth: Number(v[0] ?? 1) })}
                 />
               </>
             )}
