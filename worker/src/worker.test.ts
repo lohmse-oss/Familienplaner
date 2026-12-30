@@ -234,6 +234,88 @@ describe('Termineinladung (/api/invite)', () => {
     expect((await call(e, '/api/invite', { method: 'POST', body: body(), ip: '203.0.113.8' })).status).toBe(200); // andere IP nicht betroffen
   });
 
+  describe('Server-Kennung und Aufräumen alter Löschungen', () => {
+    let e: Env;
+    beforeEach(() => (e = env()));
+    const DAY = 86_400_000;
+    type Res = { rev: number; epoch: string; full?: boolean; purged?: number; items: { id: string; deleted?: boolean }[] };
+    const post = async (items: unknown[], since = 0, target = e) => (await (await call(target, '/api/sync', { method: 'POST', body: JSON.stringify({ since, items }) })).json()) as Res;
+    const raw = (id: string, rev: number, extra = {}) =>
+      e.DB.prepare('INSERT INTO items (id, data, updated, rev) VALUES (?1, ?2, ?3, ?4)').bind(id, JSON.stringify(item(id, rev, extra)), rev, rev).run();
+
+    it('Kennung bleibt gleich, eine neu aufgesetzte Datenbank hat eine andere', async () => {
+      const a = await post([]);
+      expect(a.epoch).toMatch(/^[0-9a-f-]{36}$/);
+      expect((await post([item('x', 1)])).epoch).toBe(a.epoch);
+      expect((await post([], 0, env())).epoch).not.toBe(a.epoch);
+    });
+
+    it('entfernt Löschungen nach 180 Tagen – aktive Einträge und junge Löschungen bleiben', async () => {
+      const now = Date.now();
+      await raw('alt-geloescht', now - 200 * DAY, { deleted: true });
+      await raw('alt-aktiv', now - 300 * DAY);
+      await raw('jung-geloescht', now - 10 * DAY, { deleted: true });
+      await raw('alte-liste', now - 400 * DAY, { kind: 'list', noteList: true, deleted: true }); // bleibt: schützt private Notizen
+      const all = await post([]);
+      expect(all.items.map((i) => i.id).sort()).toEqual(['alt-aktiv', 'alte-liste', 'jung-geloescht']);
+      expect(all.full).toBeUndefined(); // neues Gerät (since 0) bekommt ohnehin alles
+    });
+
+    it('Gerät, das älter ist als die Aufräum-Grenze, bekommt den vollständigen Stand', async () => {
+      const now = Date.now();
+      await raw('alt-geloescht', now - 200 * DAY, { deleted: true });
+      await raw('alt-aktiv', now - 300 * DAY);
+      await raw('neu', now - DAY);
+      const stale = await post([], now - 250 * DAY); // kennt alt-aktiv, hat die Löschung nie gesehen
+      expect(stale.full).toBe(true);
+      expect(stale.purged).toBe(now - 200 * DAY);
+      expect(stale.items.map((i) => i.id).sort()).toEqual(['alt-aktiv', 'neu']);
+      const current = await post([], now - 5 * DAY); // war nach der Grenze noch da: normaler Abgleich
+      expect(current.full).toBeUndefined();
+      expect(current.items.map((i) => i.id)).toEqual(['neu']);
+    });
+
+    it('unlesbare Zeile stoppt auch den Lesezugang nicht (Notizen bleiben trotzdem verborgen)', async () => {
+      await post([item('liste', 1, { kind: 'list', noteList: true }), item('notiz', 2, { kind: 'check', parent: 'liste' }), item('einkauf-liste', 3, { kind: 'list' }), item('milch', 4, { kind: 'check', parent: 'einkauf-liste' })]);
+      await e.DB.prepare('INSERT INTO items (id, data, updated, rev) VALUES (?1, ?2, ?3, ?4)').bind('kaputt', '{kein json', 5, 5).run();
+      const res = await call(e, '/api/sync', { method: 'POST', body: JSON.stringify({ since: 0, items: [] }), code: 'nurlesen' });
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as Res).items.map((i) => i.id).sort()).toEqual(['einkauf-liste', 'milch']);
+    });
+
+    it('vollständiger Stand kommt nur einmal – auch wenn seit der Grenze nichts Neues geschrieben wurde', async () => {
+      const now = Date.now();
+      await raw('alt-geloescht', now - 200 * DAY, { deleted: true });
+      await raw('alt-aktiv', now - 300 * DAY);
+      const first = await post([], now - 250 * DAY);
+      expect(first.full).toBe(true);
+      expect(first.rev).toBe(now - 200 * DAY); // mindestens die Aufräum-Grenze
+      const next = await post([], first.rev);
+      expect(next.full).toBeUndefined();
+      expect(next.items).toEqual([]);
+    });
+
+    it('unlesbare Zeile: kein „vollständig“ – sonst würde die App den Eintrag bei sich entfernen', async () => {
+      const now = Date.now();
+      await raw('alt-geloescht', now - 200 * DAY, { deleted: true });
+      await raw('alt-aktiv', now - 300 * DAY);
+      await e.DB.prepare('INSERT INTO items (id, data, updated, rev) VALUES (?1, ?2, ?3, ?4)').bind('kaputt', '{kein json', now - 350 * DAY, now - 350 * DAY).run();
+      const res = await post([], now - 250 * DAY);
+      expect(res.full).toBeUndefined();
+      expect(res.purged).toBeUndefined();
+      expect(res.items.map((i) => i.id)).toEqual(['alt-aktiv']); // alles Lesbare kommt trotzdem
+    });
+
+    it('prüft höchstens einmal täglich', async () => {
+      const now = Date.now();
+      await post([]); // erster Lauf merkt sich den Zeitpunkt
+      await raw('spaeter', now - 190 * DAY, { deleted: true });
+      expect((await post([])).items.map((i) => i.id)).toEqual(['spaeter']); // noch nicht wieder geprüft
+      await e.DB.prepare("UPDATE kv SET ts = ?1 WHERE k = 'purged'").bind(now - 2 * DAY).run();
+      expect((await post([])).items).toEqual([]);
+    });
+  });
+
   describe('Härtung', () => {
     let e: Env;
     beforeEach(() => (e = env()));

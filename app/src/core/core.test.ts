@@ -388,11 +388,14 @@ describe('Wiederkehrende Termine (recur)', () => {
     expect(cal.day('2027-03-17').events.map((e) => e.title)).toEqual(['Training']); // nächster Mi
     expect(cal.day('2027-03-18').events).toHaveLength(0);
   });
-  it('monatlich: gleicher Kalendertag, Monate ohne diesen Tag auslassen, Serienende respektieren', () => {
+  it('monatlich: gleicher Kalendertag, in kürzeren Monaten der letzte Tag, Serienende respektieren', () => {
     const cal = buildCalendar([item({ kind: 'event', sub: 'sonstiges', title: 'Club', persons: [], start: '2027-01-31', end: '2027-04-30', recur: 'monthly' })], data);
     expect(cal.day('2027-01-31').events).toHaveLength(1);
-    expect(cal.day('2027-02-28').events).toHaveLength(0); // Februar hat keinen 31.
+    expect(cal.day('2027-02-28').events).toHaveLength(1); // Februar hat keinen 31. -> letzter Tag
+    expect(cal.day('2027-02-27').events).toHaveLength(0);
     expect(cal.day('2027-03-31').events).toHaveLength(1);
+    expect(cal.day('2027-03-28').events).toHaveLength(0);
+    expect(cal.day('2027-04-30').events).toHaveLength(1); // letzter Tag im April, noch im Serienzeitraum
     expect(cal.day('2027-05-31').events).toHaveLength(0); // nach Serienende
   });
   it('ohne recur bleibt ein einzelner Termin', () => {
@@ -435,7 +438,7 @@ describe('ICS-Import', () => {
       endTime: '16:30',
       note: 'Unterlagen mitbringen\nund Stühle',
     });
-    expect(evs[2]).toMatchObject({ title: 'Sehr langer Terminname der umgebrochen wird', start: '2027-06-01', time: '09:00' });
+    expect(evs[2]).toMatchObject({ title: 'Sehr langer Terminname der umgebrochen wird', start: '2027-06-01', time: '11:00' }); // 09:00 UTC = 11:00 Sommerzeit
   });
   it('leeres/kaputtes ICS liefert keine Termine', () => {
     expect(parseIcs('BEGIN:VCALENDAR\r\nEND:VCALENDAR')).toEqual([]);
@@ -464,8 +467,141 @@ describe('ICS-Import', () => {
     expect(evs).toHaveLength(3);
     expect(evs[0]).toMatchObject({ start: '2027-05-01', end: '2027-05-03', time: undefined }); // DTEND exklusiv
     expect(evs[1]).toMatchObject({ start: '2027-05-10', end: '2027-05-10' });
-    expect(evs[2]).toMatchObject({ start: '2027-06-01', end: '2027-06-03', time: '09:00', endTime: '17:00' });
+    expect(evs[2]).toMatchObject({ start: '2027-06-01', end: '2027-06-03', time: '11:00', endTime: '19:00' }); // UTC -> Ortszeit
   });
+  const vcal = (...events: string[][]) => ['BEGIN:VCALENDAR', ...events.flatMap((e) => ['BEGIN:VEVENT', ...e, 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n');
+
+  it('Zeitzonen: UTC und fremde Zonen werden in Ortszeit umgerechnet – auch über Mitternacht und die Zeitumstellung', () => {
+    const evs = parseIcs(
+      vcal(
+        ['DTSTART:20270115T140000Z', 'DTEND:20270115T150000Z', 'SUMMARY:Winter UTC'],
+        ['DTSTART:20270610T223000Z', 'SUMMARY:über Mitternacht'],
+        ['DTSTART;TZID=Europe/Berlin:20270610T160000', 'SUMMARY:schon Ortszeit'],
+        ['DTSTART;TZID="America/New_York":20270610T120000', 'DTEND;TZID="America/New_York":20270610T130000', 'SUMMARY:New York'],
+        ['DTSTART;TZID=W. Europe Standard Time:20270610T093000', 'SUMMARY:Outlook-Zone unbekannt'],
+        ['DTSTART:20270610T081500', 'SUMMARY:ohne Zone'],
+        ['DTSTART;TZID=America/New_York:20270328T020000', 'SUMMARY:Umstellungstag'],
+      ),
+    );
+    expect(evs.map((e) => [e.title, e.start, e.time, e.endTime])).toEqual([
+      ['Winter UTC', '2027-01-15', '15:00', '16:00'],
+      ['über Mitternacht', '2027-06-11', '00:30', undefined],
+      ['schon Ortszeit', '2027-06-10', '16:00', undefined],
+      ['New York', '2027-06-10', '18:00', '19:00'],
+      ['Outlook-Zone unbekannt', '2027-06-10', '09:30', undefined],
+      ['ohne Zone', '2027-06-10', '08:15', undefined],
+      ['Umstellungstag', '2027-03-28', '08:00', undefined], // USA schon Sommerzeit, hier ab 03:00 ebenfalls
+    ]);
+    // andere Ortszeit als Ziel
+    expect(parseIcs(vcal(['DTSTART:20270115T140000Z', 'SUMMARY:X']), 'UTC')[0].time).toBe('14:00');
+  });
+
+  it('prüft Datum und Uhrzeit: Unmögliches wird verworfen, vertauschtes Ende korrigiert, „bis Mitternacht“ bleibt ein Tag', () => {
+    const evs = parseIcs(
+      vcal(
+        ['DTSTART;VALUE=DATE:20261341', 'SUMMARY:kein Datum'],
+        ['DTSTART:20270510T256100', 'SUMMARY:keine Uhrzeit'],
+        ['DTSTART;VALUE=DATE:20270510', 'DTEND;VALUE=DATE:20270501', 'SUMMARY:Ende vor Start'],
+        ['DTSTART;VALUE=DATE:20270510', 'DTEND;VALUE=DATE:20279999', 'SUMMARY:Ende kaputt'],
+        ['DTSTART:20270510T200000', 'DTEND:20270511T000000', 'SUMMARY:bis Mitternacht'],
+        ['DTSTART;VALUE=DATE-TIME:20270510T200000', 'DTEND;VALUE=DATE-TIME:20270511T010000', 'SUMMARY:über Nacht'],
+      ),
+    );
+    expect(evs.map((e) => [e.title, e.start, e.end, e.time, e.endTime])).toEqual([
+      ['keine Uhrzeit', '2027-05-10', '2027-05-10', undefined, undefined],
+      ['Ende vor Start', '2027-05-10', '2027-05-10', undefined, undefined],
+      ['Ende kaputt', '2027-05-10', '2027-05-10', undefined, undefined],
+      ['bis Mitternacht', '2027-05-10', '2027-05-10', '20:00', '23:59'],
+      ['über Nacht', '2027-05-10', '2027-05-11', '20:00', '01:00'],
+    ]);
+  });
+
+  it('DURATION ersetzt ein fehlendes DTEND', () => {
+    const evs = parseIcs(
+      vcal(
+        ['DTSTART:20270510T150000', 'DURATION:PT1H30M', 'SUMMARY:anderthalb Stunden'],
+        ['DTSTART;VALUE=DATE:20270510', 'DURATION:P3D', 'SUMMARY:drei Tage'],
+        ['DTSTART;VALUE=DATE:20270510', 'DURATION:P1W', 'SUMMARY:eine Woche'],
+        ['DTSTART:20270510T230000', 'DURATION:PT2H', 'SUMMARY:in den nächsten Tag'],
+        ['DTSTART:20270510T150000', 'DURATION:kaputt', 'SUMMARY:unlesbar'],
+      ),
+    );
+    expect(evs.map((e) => [e.start, e.end, e.time, e.endTime])).toEqual([
+      ['2027-05-10', '2027-05-10', '15:00', '16:30'],
+      ['2027-05-10', '2027-05-12', undefined, undefined],
+      ['2027-05-10', '2027-05-16', undefined, undefined],
+      ['2027-05-10', '2027-05-11', '23:00', '01:00'],
+      ['2027-05-10', '2027-05-10', '15:00', undefined],
+    ]);
+  });
+
+  it('Serien (RRULE): wöchentlich und monatlich mit Ende, mehrere Wochentage als eigene Serien', () => {
+    // 2027-03-08 ist ein Montag
+    const evs = parseIcs(
+      vcal(
+        ['DTSTART:20270308T160000', 'DTEND:20270308T170000', 'RRULE:FREQ=WEEKLY', 'SUMMARY:Turnen'],
+        ['DTSTART:20270308T160000', 'RRULE:FREQ=WEEKLY;UNTIL=20270405T220000Z', 'SUMMARY:bis April'],
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=WEEKLY;COUNT=3', 'SUMMARY:dreimal'],
+        ['DTSTART:20270308T080000', 'RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=5', 'SUMMARY:Mo+Mi'],
+        ['DTSTART:20270309T080000', 'RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20270310', 'SUMMARY:nur noch Mittwoch'],
+        ['DTSTART;VALUE=DATE:20270131', 'RRULE:FREQ=MONTHLY;COUNT=3', 'SUMMARY:Monatsende'],
+        ['DTSTART;VALUE=DATE:20270115', 'RRULE:FREQ=MONTHLY;BYMONTHDAY=15', 'SUMMARY:jeden 15.'],
+        ['DTSTART;VALUE=DATE:20270131', 'RRULE:FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1', 'SUMMARY:eigener Export'],
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=WEEKLY;COUNT=1', 'SUMMARY:einmal'],
+      ),
+    );
+    expect(evs.map((e) => [e.title, e.start, e.end, e.recur])).toEqual([
+      ['Turnen', '2027-03-08', '2027-03-08', 'weekly'], // ohne Ende: end = start
+      ['bis April', '2027-03-08', '2027-04-05', 'weekly'],
+      ['dreimal', '2027-03-08', '2027-03-22', 'weekly'],
+      ['Mo+Mi', '2027-03-08', '2027-03-22', 'weekly'], // Mo 8., Mi 10., Mo 15., Mi 17., Mo 22.
+      ['Mo+Mi', '2027-03-10', '2027-03-17', 'weekly'],
+      ['nur noch Mittwoch', '2027-03-10', '2027-03-10', undefined], // ein einziges Vorkommen: keine Serie
+      ['Monatsende', '2027-01-31', '2027-03-31', 'monthly'],
+      ['jeden 15.', '2027-01-15', '2027-01-15', 'monthly'],
+      ['eigener Export', '2027-01-31', '2027-01-31', 'monthly'],
+      ['einmal', '2027-03-08', '2027-03-08', undefined],
+    ]);
+    expect(evs[0]).toMatchObject({ time: '16:00', endTime: '17:00' });
+    expect(evs.every((e) => !e.hint)).toBe(true);
+    // Rundreise: was die App exportiert, liest sie auch wieder als Serie
+    const back = parseIcs(toIcs({ uid: 'r', title: 'Club', start: '2027-01-31', end: '2027-01-31', recur: 'monthly' }, new Date(Date.UTC(2027, 0, 5))));
+    expect(back[0]).toMatchObject({ start: '2027-01-31', recur: 'monthly' });
+  });
+
+  it('Serien, die die App nicht abbilden kann, kommen als Einzeltermin mit Hinweis an', () => {
+    const evs = parseIcs(
+      vcal(
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=WEEKLY;INTERVAL=2', 'SUMMARY:alle zwei Wochen'],
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=MONTHLY;BYDAY=2TU', 'SUMMARY:zweiter Dienstag'],
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=YEARLY', 'SUMMARY:jährlich'],
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=WEEKLY;BYDAY=1MO', 'SUMMARY:Ordnungszahl'],
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=WEEKLY;COUNT=99999', 'SUMMARY:absurd viele'],
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=MONTHLY;BYMONTHDAY=1', 'SUMMARY:anderer Tag'],
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=DAILY', 'SUMMARY:täglich ohne Ende'],
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=DAILY;COUNT=400', 'SUMMARY:täglich zu lang'],
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20270301', 'SUMMARY:Ende vor Beginn'],
+      ),
+    );
+    expect(evs).toHaveLength(9);
+    expect(evs.every((e) => !e.recur && e.start === '2027-03-08' && e.end === '2027-03-08' && /nur als Einzeltermin/.test(e.hint ?? ''))).toBe(true);
+    // tägliche Folge mit Ende: ein mehrtägiger Termin; Ausnahmen und geänderte Einzeltermine werden benannt
+    const more = parseIcs(
+      vcal(
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=DAILY;COUNT=5', 'SUMMARY:Projektwoche'],
+        ['DTSTART;VALUE=DATE:20270308', 'RRULE:FREQ=DAILY;UNTIL=20270310', 'EXDATE;VALUE=DATE:20270309', 'SUMMARY:mit Ausnahme'],
+        ['DTSTART:20270308T160000', 'RRULE:FREQ=WEEKLY', 'EXDATE:20270315T160000', 'SUMMARY:Serie mit Ausnahme'],
+        ['DTSTART:20270316T170000', 'RECURRENCE-ID:20270315T160000', 'RRULE:FREQ=WEEKLY', 'SUMMARY:verschoben'],
+      ),
+    );
+    expect(more.map((e) => [e.title, e.start, e.end, e.recur, e.hint])).toEqual([
+      ['Projektwoche', '2027-03-08', '2027-03-12', undefined, undefined],
+      ['mit Ausnahme', '2027-03-08', '2027-03-10', undefined, 'Ausnahmen der Serie (EXDATE) nicht übernommen'],
+      ['Serie mit Ausnahme', '2027-03-08', '2027-03-08', 'weekly', 'Ausnahmen der Serie (EXDATE) nicht übernommen'],
+      ['verschoben', '2027-03-16', '2027-03-16', undefined, 'Geänderter Einzeltermin einer Serie zusätzlich übernommen'],
+    ]);
+  });
+
   it('VEVENT ohne gültiges DTSTART wird übersprungen', () => {
     const ics = ['BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'DTSTART:kaputt', 'SUMMARY:X', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
     expect(parseIcs(ics)).toEqual([]);
@@ -1039,7 +1175,10 @@ describe('ICS-Export (toIcs) – Termineinladung', () => {
     expect(multi).toContain('DTSTART;TZID=Europe/Berlin:20270710T180000');
     expect(multi).toContain('DTEND;TZID=Europe/Berlin:20270712T230000');
     expect(toIcs({ uid: 'w', title: 'Y', start: '2027-03-10', end: '2027-03-10', recur: 'weekly' }, now)).toContain('RRULE:FREQ=WEEKLY');
-    expect(toIcs({ uid: 'mo', title: 'Y', start: '2027-03-10', end: '2027-03-10', recur: 'monthly' }, now)).toContain('RRULE:FREQ=MONTHLY');
+    expect(toIcs({ uid: 'mo', title: 'Y', start: '2027-03-10', end: '2027-03-10', recur: 'monthly' }, now)).toContain('RRULE:FREQ=MONTHLY\r\n');
+    // ab dem 29.: „dieser Tag, sonst der letzte des Monats“
+    expect(toIcs({ uid: 'm31', title: 'Y', start: '2027-01-31', end: '2027-01-31', recur: 'monthly' }, now)).toContain('RRULE:FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1');
+    expect(toIcs({ uid: 'm29', title: 'Y', start: '2027-01-29', end: '2027-01-29', recur: 'monthly' }, now)).toContain('RRULE:FREQ=MONTHLY;BYMONTHDAY=28,29;BYSETPOS=-1');
   });
   it('Escaping von ; , \\ und Zeilenumbrüchen im Titel', () => {
     const ics = toIcs({ uid: 'e', title: 'Elternabend; Raum 3, OG\nachmittags', start: '2027-03-10', end: '2027-03-10' }, now);

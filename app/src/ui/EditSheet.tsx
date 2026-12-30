@@ -7,7 +7,7 @@ import { deleteItem, newId, saveItem, useStore, withUndo } from '../store';
 import { describeChange } from '../core/describe';
 import { Overlap } from './Overlap';
 import { diff, fmt, fmtShort, today } from '../core/dates';
-import { addMonths, nextDue, remindFrom } from '../core/recur';
+import { addMonths, advanceTask, remindFrom } from '../core/recur';
 import { Chips, DateInput, Sheet } from './common';
 import { RangePicker } from './RangePicker';
 import { Ic, type IconName } from './icons';
@@ -158,8 +158,11 @@ export function EditSheet({ initial, onClose, onCopy }: { initial: Partial<Item>
     if ((k !== 'event' && k !== 'task') || !out.ask) delete out.ask;
     // Wiederkehrende Aufgabe als erledigt markiert → nächste Fälligkeit
     let label = `${what} ${isNew ? 'gespeichert' : 'geändert'}`;
+    // gemerkter Monatstag gilt nur für die Serie, wie sie war – ein neu gewähltes Datum setzt ihn zurück
+    if (k !== 'task' || !out.every || out.start !== initial.start) delete out.dom;
     if (k === 'task' && out.every && out.done && !initial.done) {
-      out.start = out.end = nextDue(out.start, out.every);
+      Object.assign(out, advanceTask(out, out.every));
+      if (out.dom === undefined) delete out.dom;
       out.done = false;
       label = `Erledigt – nächste Fälligkeit ${fmtShort(out.start)}`;
     }
@@ -268,6 +271,7 @@ export function EditSheet({ initial, onClose, onCopy }: { initial: Partial<Item>
               onChange={(v) => set({ recur: (v[0] || undefined) as Recur | undefined, end: d.start })}
             />
             {d.recur && d.end <= d.start && <p class="hint">Ohne Enddatum wiederholt sich der Termin unbegrenzt.</p>}
+            {d.recur === 'monthly' && Number(d.start.slice(8, 10)) > 28 && <p class="hint">In kürzeren Monaten fällt der Termin auf den letzten Tag des Monats.</p>}
             {!readOnly && (
               <>
                 <label>Einladung an E-Mail senden (optional)</label>

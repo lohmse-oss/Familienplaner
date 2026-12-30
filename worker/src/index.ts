@@ -95,6 +95,46 @@ function valid(i: unknown): i is Incoming {
   );
 }
 
+/* ---------- Server-Kennung und Aufräumen alter Löschungen ---------- */
+const TOMBSTONE_KEEP_MS = 180 * 86_400_000; // so lange bleibt eine Löschung liegen, damit jedes Gerät sie mitbekommt
+const PURGE_EVERY_MS = 86_400_000;
+
+/**
+ * Liefert die Kennung dieser Datenbank und die Aufräum-Grenze.
+ * - `epoch`: zufällige Kennung, beim ersten Abgleich angelegt. Wird der Server unter derselben Adresse neu
+ *   aufgesetzt (leere Datenbank), ändert sie sich – die Apps laden dann von sich aus wieder alles hoch.
+ * - `horizon`: höchste Revision einer endgültig entfernten Löschung. Gelöschte Einträge bleiben als Hülle liegen,
+ *   bis alle Geräte sie gesehen haben; nach 180 Tagen werden sie entfernt (höchstens einmal täglich geprüft).
+ *   Ein Gerät, das noch älter ist als diese Grenze, bekommt einen vollständigen Stand (s. sync).
+ */
+async function housekeeping(env: Env, now: number): Promise<{ epoch: string; horizon: number }> {
+  const rows = (await env.DB.prepare("SELECT k, v, ts FROM kv WHERE k IN ('epoch', 'purged')").all<{ k: string; v: string; ts: number }>()).results ?? [];
+  let epoch = rows.find((r) => r.k === 'epoch')?.v ?? '';
+  if (!epoch) {
+    await env.DB.prepare("INSERT OR IGNORE INTO kv (k, v, ts) VALUES ('epoch', ?1, ?2)").bind(crypto.randomUUID(), now).run();
+    epoch = (await env.DB.prepare("SELECT v FROM kv WHERE k = 'epoch'").first<{ v: string }>())?.v ?? ''; // bei parallelem Start gewinnt eine
+  }
+  const purged = rows.find((r) => r.k === 'purged');
+  let horizon = Number(purged?.v) || 0;
+  if (!purged || now - purged.ts > PURGE_EVERY_MS) {
+    const cutoff = now - TOMBSTONE_KEEP_MS; // Revisionen sind Zeitstempel des Servers (ms)
+    // Listen bleiben als Hülle liegen (es sind wenige): an ihnen hängt, ob ein Listeneintrag eine private Notiz ist.
+    // Unlesbare Zeilen (json_valid) werden übergangen – json_extract bräche sonst die ganze Abfrage ab.
+    const OLD = "CASE WHEN json_valid(data) THEN json_extract(data, '$.deleted') AND json_extract(data, '$.kind') <> 'list' END";
+    try {
+      const max = (await env.DB.prepare(`SELECT COALESCE(MAX(rev), 0) AS m FROM items WHERE rev < ?1 AND ${OLD}`).bind(cutoff).first<{ m: number }>())?.m ?? 0;
+      if (max > 0) {
+        await env.DB.prepare(`DELETE FROM items WHERE rev <= ?1 AND ${OLD}`).bind(max).run();
+        horizon = Math.max(horizon, max);
+      }
+    } catch {
+      /* Aufräumen ist Kür: scheitert es, läuft der Abgleich trotzdem – nächster Versuch morgen */
+    }
+    await env.DB.prepare('INSERT INTO kv (k, v, ts) VALUES (?1, ?2, ?3) ON CONFLICT(k) DO UPDATE SET v = excluded.v, ts = excluded.ts').bind('purged', String(horizon), now).run();
+  }
+  return { epoch, horizon };
+}
+
 /** Abgleich: Client schickt geänderte Einträge + letzte bekannte Revision, bekommt alles Neuere zurück. */
 async function sync(req: Request, env: Env, role: Role): Promise<Response> {
   let body: { since?: number; items?: unknown[] };
@@ -104,7 +144,7 @@ async function sync(req: Request, env: Env, role: Role): Promise<Response> {
     return json({ error: 'ungültiges JSON' }, 400);
   }
   if (!body || typeof body !== 'object') return json({ error: 'ungültiges JSON' }, 400);
-  const since = Number(body.since) || 0;
+  const asked = Number(body.since) || 0;
   const incoming = Array.isArray(body.items) ? body.items : [];
   if (incoming.length > 1000) return json({ error: 'zu viele Einträge' }, 413);
   if (role === 'read' && incoming.length) return json({ error: 'Nur Lesezugriff', role }, 403);
@@ -133,10 +173,16 @@ async function sync(req: Request, env: Env, role: Role): Promise<Response> {
     }
   }
 
+  const { epoch, horizon } = await housekeeping(env, Date.now());
+  // Gerät war länger weg, als Löschungen aufbewahrt werden: Es kann Einträge haben, deren Löschung es nie mehr
+  // erfährt. Deshalb bekommt es alles (`full`) und räumt selbst auf, was es hier nicht mehr gibt.
+  const stale = asked > 0 && asked < horizon;
+  const since = stale ? 0 : asked;
   const rows = (await env.DB.prepare('SELECT data, rev FROM items WHERE rev > ?1 ORDER BY rev').bind(since).all<{ data: string; rev: number }>()).results ?? [];
   // Die gemeldete Revision stammt aus genau den gelieferten Zeilen (nicht aus einer zweiten Abfrage): schreibt der
   // Partner dazwischen, bekäme der Client sonst eine Revision, deren Eintrag er nie gesehen hat – und sähe ihn nie.
-  const rev = rows.reduce((m, r) => Math.max(m, r.rev), since);
+  // Nach einem vollständigen Stand gilt mindestens die Aufräum-Grenze als bekannt – sonst käme er jedes Mal erneut.
+  const rev = rows.reduce((m, r) => Math.max(m, r.rev), stale ? horizon : asked);
   const parsed: (Item & { _rev: number })[] = [];
   for (const r of rows) {
     try {
@@ -145,9 +191,11 @@ async function sync(req: Request, env: Env, role: Role): Promise<Response> {
       /* unlesbare Zeile überspringen statt den Abgleich für alle Geräte scheitern zu lassen */
     }
   }
+  // „Vollständig“ nur zusagen, wenn wirklich jede Zeile lesbar war: Die App entfernt daraufhin, was hier fehlt.
+  const full = stale && parsed.length === rows.length;
   const visible = role === 'read' ? await withoutPrivate(env, parsed) : parsed;
   // _rev: Server-Revision, _text/_verb: lesbare Beschreibung der Änderung (für Hinweise „Betty hat … eingetragen“)
-  return json({ rev, role, items: annotateChanges(visible) });
+  return json({ rev, role, epoch, ...(full ? { full: true, purged: horizon } : {}), items: annotateChanges(visible) });
 }
 
 /**
@@ -156,7 +204,7 @@ async function sync(req: Request, env: Env, role: Role): Promise<Response> {
  */
 async function withoutPrivate<T extends Item>(env: Env, items: T[]): Promise<T[]> {
   if (!items.some((i) => i.kind === 'check' && i.parent)) return items.filter((i) => !isParentsOnly(i, new Set()));
-  const lists = (await env.DB.prepare("SELECT id FROM items WHERE json_extract(data, '$.kind') = 'list' AND json_extract(data, '$.noteList')").all<{ id: string }>()).results ?? [];
+  const lists = (await env.DB.prepare("SELECT id FROM items WHERE CASE WHEN json_valid(data) THEN json_extract(data, '$.kind') = 'list' AND json_extract(data, '$.noteList') END").all<{ id: string }>()).results ?? [];
   const noteLists = new Set(lists.map((l) => l.id));
   return items.filter((i) => !isParentsOnly(i, noteLists));
 }

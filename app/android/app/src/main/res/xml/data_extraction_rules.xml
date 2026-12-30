@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: Was die App bei Backup und Geräteumzug hergibt.
+     Cloud-Backup (Google-Konto): nichts. Die App-Daten enthalten den Familiencode und den ganzen Familienplan;
+     beides gehört nicht in ein Konto-Backup und kommt nach Eingabe des Codes ohnehin vom eigenen Server zurück.
+     Umzug von Gerät zu Gerät (Kabel/WLAN, direkt zwischen den Handys): alles – dort verlässt nichts die Familie. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+</data-extraction-rules>

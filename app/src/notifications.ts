@@ -32,6 +32,18 @@ export async function scheduleNotifications(cal: Calendar, enabled: boolean, cat
   return notices.length;
 }
 
+/**
+ * Benachrichtigungs-Erlaubnis einholen (Android 13+). Nötig auch für die Hinweise „Partner hat etwas eingetragen“
+ * aus dem Hintergrund – bisher fragte die App nur, wenn Erinnerungen eingeschaltet waren.
+ */
+export async function ensureNotifyPermission(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  const { LocalNotifications } = await import('@capacitor/local-notifications');
+  const perm = await LocalNotifications.checkPermissions();
+  if (perm.display === 'granted') return true;
+  return (await LocalNotifications.requestPermissions()).display === 'granted';
+}
+
 /** Sofort eine Meldung anzeigen (z. B. Änderung des Partners, solange die App im Hintergrund läuft). */
 export async function showNow(title: string, body: string): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;

@@ -3,12 +3,12 @@ import bundled from './data/holidays.json';
 import { buildCalendar, type Calendar } from './core/calendar';
 import { contiguousRuns, fmtShort, today } from './core/dates';
 import { mealOn, overdueMeals, swapMeals } from './core/meals';
-import { nextDue } from './core/recur';
+import { advanceTask } from './core/recur';
 import { planPresence, type PresenceOptions } from './core/presence';
 import type { PersonFilter } from './core/filter';
 import type { CalView } from './nav';
 import { ALL_LAYERS, type Layers } from './core/layers';
-import { scheduleNotifications, showNow } from './notifications';
+import { ensureNotifyPermission, scheduleNotifications, showNow } from './notifications';
 import { ALL_NOTICE_CATS, DEFAULT_NOTICE_PREFS, normalizeNoticePrefs, type NoticeCats, type NoticePrefs } from './core/notify';
 import { nativeConfigure, nativeMarkSeen, nativeSeen } from './native';
 import { VERB_TEXT, type Verb } from './core/describe';
@@ -16,6 +16,7 @@ import type { WidgetStyle } from './core/widget';
 import { pushWidget } from './widget';
 import { learnedShopCat, parseShop } from './core/shop';
 import { PERSONS, personName, withOwners, type ShopCat, type HolidayData, type Item, type Mode, type PersonId } from './core/types';
+import { dropMissing, pruneTombstones } from './core/housekeeping';
 import { sanitizeHolidayData, sanitizeItem, sanitizeItems } from './core/sanitize';
 import { logError } from './errlog';
 
@@ -44,6 +45,7 @@ const LS = {
   rev: 'fp.rev',
   settings: 'fp.settings',
   hd: 'fp.hd',
+  epoch: 'fp.epoch', // Kennung der Server-Datenbank – ändert sie sich, wurde der Server neu aufgesetzt
 };
 const read = <T,>(k: string, fallback: T): T => {
   try {
@@ -74,6 +76,8 @@ for (const i of items) if ((i.sub as string) === 'elternabend') i.sub = 'schule'
 for (const i of items) if (i.kind === 'fact' && (i.cat as string) === 'groessen') i.cat = 'sonstiges';
 let dirty = new Set<string>(read<string[]>(LS.dirty, []));
 let rev = read<number>(LS.rev, 0);
+let epoch = read<string>(LS.epoch, '');
+items = pruneTombstones(items, dirty, Date.now()); // alte, längst abgeglichene Löschungen nicht ewig mitschleppen
 let hd: HolidayData = sanitizeHolidayData(read<unknown>(LS.hd, null)) ?? (bundled as HolidayData);
 if ((bundled as HolidayData).fetchedAt > hd.fetchedAt) hd = bundled as HolidayData; // neuere App-Version bringt neueren Stand mit
 export const DEFAULT_SERVER = 'https://familienplaner-sync.lohmse.workers.dev';
@@ -268,8 +272,8 @@ export function saveItem(it: Omit<Item, 'updated' | 'by'> & Partial<Pick<Item, '
 /** Aufgabe abhaken. Wiederkehrende Aufgaben rücken stattdessen auf die nächste Fälligkeit (mit „Rückgängig“). */
 export function toggleTask(t: Item) {
   if (!t.done && t.every) {
-    const next = nextDue(t.start, t.every);
-    withUndo(`Erledigt – nächste Fälligkeit ${fmtShort(next)}`, () => saveItem({ ...t, start: next, end: next, done: false }), t.title);
+    const next = advanceTask(t, t.every);
+    withUndo(`Erledigt – nächste Fälligkeit ${fmtShort(next.start)}`, () => saveItem({ ...t, ...next, done: false }), t.title);
   } else saveItem({ ...t, done: !t.done });
 }
 
@@ -553,6 +557,8 @@ export function updateSettings(patch: Partial<Settings>) {
     // anderer Server: von vorn abgleichen und den eigenen Bestand dorthin übertragen (sonst bliebe er nur lokal)
     rev = 0;
     write(LS.rev, rev);
+    epoch = '';
+    write(LS.epoch, epoch);
     if (settings.role !== 'read') {
       dirty = new Set(items.map((i) => i.id));
       write(LS.dirty, [...dirty]);
@@ -569,6 +575,8 @@ function scheduleSoon() {
   clearTimeout(schedTimer);
   schedTimer = setTimeout(() => {
     void scheduleNotifications(getCalendar(), settings.notify, settings.notifyCats, settings.noticePrefs).catch(() => {});
+    // Partner-Hinweise aus dem Hintergrund brauchen die Erlaubnis auch dann, wenn die Erinnerungen aus sind
+    if (settings.notifyPartner && !settings.notify && configured() && settings.role !== 'read') void ensureNotifyPermission().catch(() => {});
     void pushWidget(getCalendar(), settings.widgetStyle, settings.widgetScale, settings.me, settings.role === 'read').catch(() => {});
   }, 1500);
 }
@@ -653,7 +661,7 @@ export async function sync(): Promise<void> {
       throw new Error('Nur Lesezugriff');
     }
     if (!res.ok) throw new Error(`Server ${res.status}`);
-    const data = res.data as { rev?: number; role?: 'write' | 'read'; items?: unknown[] } | null;
+    const data = res.data as { rev?: number; role?: 'write' | 'read'; items?: unknown[]; epoch?: unknown; full?: unknown; purged?: unknown } | null;
     if (!data || typeof data.rev !== 'number' || !Array.isArray(data.items)) throw new Error('Antwort des Servers unlesbar');
     if (data.role && data.role !== settings.role) {
       settings = { ...settings, role: data.role, ...(data.role === 'read' ? { notifyPartner: false } : {}) };
@@ -661,6 +669,12 @@ export async function sync(): Promise<void> {
       changed = true;
     }
     const since = rev;
+    // Gleiche Adresse, andere Datenbank (Server neu aufgesetzt): wie ein Serverwechsel behandeln (s. unten)
+    const serverEpoch = typeof data.epoch === 'string' ? data.epoch : '';
+    const serverReset = !!epoch && !!serverEpoch && serverEpoch !== epoch;
+    // Vollständiger Stand: das Gerät war länger weg, als der Server Löschungen aufbewahrt
+    const fullState = !serverReset && data.full === true && typeof data.purged === 'number';
+    const quiet = serverReset || fullState; // dann ist „neu vom Partner“ keine Aussage – keine Hinweise
 
     const sent = new Set(push.map((i) => i.id));
     const sentVersions = new Map(push.map((i) => [i.id, i.updated]));
@@ -678,7 +692,7 @@ export async function sync(): Promise<void> {
       if (!local || clean.updated > local.updated) {
         map.set(clean.id, clean.kind === 'fact' && (clean.cat as string) === 'groessen' ? { ...clean, cat: 'sonstiges' } as Item : (clean as Item));
         adopted.add(clean.id);
-        if (since > 0 && clean.by && clean.by !== settings.me && typeof remote._text === 'string') fresh.push(remote);
+        if (since > 0 && !quiet && clean.by && clean.by !== settings.me && typeof remote._text === 'string') fresh.push(remote);
       }
     }
     if (adopted.size) {
@@ -710,7 +724,32 @@ export async function sync(): Promise<void> {
     // Einträge und Revision gehören zusammen auf die Platte – und zwar sofort. Wird die App dazwischen beendet,
     // gingen sonst empfangene Änderungen verloren (Revision schon neu, Einträge noch alt). Scheitert das Speichern
     // der Einträge (Speicher voll), bleibt die alte Revision stehen und der Server liefert sie beim nächsten Mal erneut.
-    const newRev = Math.max(rev, data.rev);
+    if (fullState) {
+      const ids = new Set(data.items.map((r) => (r as { id?: unknown } | null)?.id).filter((x): x is string => typeof x === 'string'));
+      const keep = new Set([...dirty, ...sent]); // Ungesendetes und eben erst Gesendetes bleibt in jedem Fall
+      const kept = dropMissing(items, ids, keep, data.purged as number);
+      if (kept.length !== items.length) {
+        items = kept;
+        changed = true;
+      }
+    }
+    const pruned = pruneTombstones(items, dirty, Date.now());
+    if (pruned.length !== items.length) {
+      items = pruned;
+      changed = true;
+    }
+    let newRev = Math.max(rev, data.rev);
+    if (serverReset) {
+      // Der neue Server kennt unseren Bestand nicht: von vorn abgleichen und alles hochladen (er nimmt nur Neueres an)
+      newRev = 0;
+      if (settings.role !== 'read') dirty = new Set(items.map((i) => i.id));
+      changed = true;
+      again = true;
+    }
+    if (serverEpoch && serverEpoch !== epoch) {
+      epoch = serverEpoch;
+      write(LS.epoch, epoch);
+    }
     if (changed) {
       const ok = write(LS.items, items);
       write(LS.dirty, [...dirty]);

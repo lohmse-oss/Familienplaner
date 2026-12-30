@@ -50,10 +50,15 @@ export function Settings({ focus }: { focus?: string }) {
       return;
     }
     batch(() => {
-      for (const ev of evs) saveItem({ id: newId(), kind: 'event', sub: 'sonstiges', persons: [], owner: null, ...ev });
+      for (const { hint, ...ev } of evs) {
+        void hint;
+        saveItem({ id: newId(), kind: 'event', sub: 'sonstiges', persons: [], owner: null, ...ev });
+      }
     });
     setIcsText('');
-    setIcsMsg(`${evs.length} Termin${evs.length === 1 ? '' : 'e'} importiert.`);
+    const hints = [...new Set(evs.map((e) => e.hint?.replace(/ \(.*\)$/, '')).filter(Boolean))];
+    const series = evs.filter((e) => e.recur).length;
+    setIcsMsg(`${evs.length} Termin${evs.length === 1 ? '' : 'e'} importiert${series ? `, davon ${series} als Serie` : ''}.${hints.length ? ` Hinweis: ${hints.join(' · ')}.` : ''}`);
   };
   const partnerName = settings.me === 'betty' ? 'Sebastian' : settings.me === 'sebastian' ? 'Betty' : 'Sebastian und Betty';
   const cat = (c: NoticeCat, checked: boolean) => updateSettings({ notifyCats: { ...settings.notifyCats, [c]: checked } });
@@ -184,7 +189,7 @@ export function Settings({ focus }: { focus?: string }) {
           </div>
           <input ref={icsFile} type="file" accept=".ics,text/calendar" style={{ display: 'none' }} onChange={async (e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) importIcs(await f.text()); }} />
           {icsMsg && <p class="hint">{icsMsg}</p>}
-          <p class="hint">Termine aus der Datei landen als „Termin (Sonstiges)“ – Datum, Uhrzeit, Ort/Notiz werden übernommen.</p>
+          <p class="hint">Termine aus der Datei landen als „Termin (Sonstiges)“ – Datum, Uhrzeit (in deutsche Zeit umgerechnet) und Notiz werden übernommen, wöchentliche und monatliche Serien als Serie. Kompliziertere Wiederholungen (z. B. alle zwei Wochen) kommen als Einzeltermin an; darauf weist die App nach dem Import hin.</p>
         </Group>
       )}
 

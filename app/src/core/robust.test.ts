@@ -9,8 +9,9 @@ import { agenda } from './agenda';
 import { buildCalendar } from './calendar';
 import { addDays, isIso, range, RANGE_MAX_DAYS } from './dates';
 import { annotateChanges } from './describe';
+import { dropMissing, pruneTombstones, TOMBSTONE_KEEP_MS } from './housekeeping';
 import { nextFreeMealDay } from './meals';
-import { isDormant, remindFrom } from './recur';
+import { advanceTask, daysInMonth, isDormant, matchesMonthly, nextDue, remindFrom } from './recur';
 import { sanitizeHolidayData, sanitizeItem, sanitizeItems } from './sanitize';
 import { ownerNames, personName, type HolidayData, type Item, type Lead } from './types';
 import { buildWidgetData } from './widget';
@@ -144,5 +145,61 @@ describe('Direktlinks', () => {
     expect(parseLink('de.familie.planer://new/task')).toEqual({ type: 'new', what: 'task' });
     expect(parseLink('de.familie.planer://day/2026-13-41')).toBeNull();
     expect(parseLink('de.familie.planer://day/2027-07-12')).toEqual({ type: 'day', date: '2027-07-12' });
+  });
+});
+
+describe('Aufräumen gelöschter Einträge', () => {
+  const DAY = 86_400_000;
+  const now = Date.UTC(2027, 2, 15);
+  const it0 = (id: string, updated: number, deleted = false): Item => ({ id, kind: 'event', start: '2027-03-10', end: '2027-03-10', persons: [], updated, ...(deleted ? { deleted: true } : {}) });
+
+  it('alte, abgeglichene Löschungen werden vergessen – junge, offene und aktive Einträge bleiben', () => {
+    const items = [it0('alt', now - 201 * DAY, true), it0('grenze', now - 199 * DAY, true), it0('offen', now - 400 * DAY, true), it0('aktiv', now - 900 * DAY)];
+    expect(pruneTombstones(items, new Set(['offen']), now).map((i) => i.id)).toEqual(['grenze', 'offen', 'aktiv']);
+    expect(TOMBSTONE_KEEP_MS).toBeGreaterThan(180 * DAY); // der Server (180 Tage) räumt zuerst auf
+  });
+
+  it('vollständiger Stand: nur Altes, Abgeglichenes, das der Server nicht mehr hat, fällt weg', () => {
+    const items = [it0('da', 1), it0('weg', 1), it0('offen', 1), it0('neu', 100)];
+    expect(dropMissing(items, new Set(['da']), new Set(['offen']), 50).map((i) => i.id)).toEqual(['da', 'offen', 'neu']);
+  });
+});
+
+describe('Monatsrhythmus am 29.–31.', () => {
+  it('monatliche Serie am 31. fällt in kürzeren Monaten auf den letzten Tag (statt auszufallen)', () => {
+    const cal = buildCalendar([{ id: 's', kind: 'event', title: 'Miete', recur: 'monthly', start: '2027-01-31', end: '2027-01-31', persons: [], updated: 1 }], data);
+    const on = (d: string) => cal.day(d).events.some((e) => e.id === 's');
+    expect(['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30', '2028-02-29'].map(on)).toEqual([true, true, true, true, true]);
+    expect(['2027-02-27', '2027-03-30', '2027-04-29', '2027-03-28', '2028-02-28'].map(on)).toEqual([false, false, false, false, false]);
+    // „jeden 30.“: nur der Februar weicht aus
+    expect(matchesMonthly('2027-01-30', '2027-02-28')).toBe(true);
+    expect(matchesMonthly('2027-01-30', '2027-03-31')).toBe(false);
+    expect(matchesMonthly('2027-01-15', '2027-02-15')).toBe(true);
+    expect(daysInMonth('2028-02-10')).toBe(29);
+  });
+
+  it('monatliche Aufgabe am 31. rutscht nach dem Februar nicht dauerhaft auf den 28.', () => {
+    let t: { start: string; dom?: number } = { start: '2027-01-31' };
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      t = advanceTask(t, 'month');
+      seen.push(t.start);
+    }
+    expect(seen).toEqual(['2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31']);
+    expect(t.dom).toBe(31);
+    // normale Tage brauchen keinen gemerkten Monatstag, Wochenrhythmen sowieso nicht
+    expect(advanceTask({ start: '2027-01-15' }, 'month')).toEqual({ start: '2027-02-15', end: '2027-02-15', dom: undefined });
+    expect(advanceTask({ start: '2027-01-31' }, 'week')).toEqual({ start: '2027-02-07', end: '2027-02-07', dom: undefined });
+    expect(advanceTask({ start: '2027-11-30', dom: 30 }, 'quarter').start).toBe('2028-02-29');
+    expect(advanceTask({ start: '2028-02-29', dom: 30 }, 'quarter').start).toBe('2028-05-30');
+    expect(nextDue('2028-02-29', 'year', 29)).toBe('2029-02-28');
+    expect(nextDue('2027-02-28', 'month', 31)).toBe('2027-03-31');
+  });
+
+  it('gemerkter Monatstag wird beim Laden geprüft', () => {
+    const base = { id: 'x', kind: 'task', start: '2027-02-28', end: '2027-02-28', persons: [], updated: 1 };
+    expect(sanitizeItem({ ...base, dom: 31 })!.dom).toBe(31);
+    expect(sanitizeItem({ ...base, dom: 45 })!.dom).toBeUndefined();
+    expect(sanitizeItem({ ...base, dom: '31' })!.dom).toBeUndefined();
   });
 });

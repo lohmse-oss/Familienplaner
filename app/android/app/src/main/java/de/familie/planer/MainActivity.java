@@ -1,5 +1,6 @@
 package de.familie.planer;
 
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -44,7 +45,8 @@ public class MainActivity extends BridgeActivity {
                 Log.e(TAG, "WebView-Renderer fällt wiederholt aus – kein weiterer Neuaufbau");
                 return false; // System beendet die App; nächster Start ist ein sauberer Kaltstart
             }
-            Log.w(TAG, "WebView-Renderer beendet (Absturz: " + (detail != null && detail.didCrash()) + ") – Oberfläche wird neu aufgebaut");
+            boolean crashed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail != null && detail.didCrash();
+            Log.w(TAG, "WebView-Renderer beendet (Absturz: " + crashed + ") – Oberfläche wird neu aufgebaut");
             new Handler(Looper.getMainLooper()).post(() -> {
                 if (!isFinishing() && !isDestroyed()) recreate();
             });

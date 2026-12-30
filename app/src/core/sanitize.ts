@@ -31,6 +31,7 @@ export function sanitizeItem(raw: unknown): Item | null {
     if (!a || !isPerson(a.from) || !isPerson(a.to) || !['open', 'declined', 'accepted'].includes(a.state as string)) delete it.ask;
   }
   if (x.title !== undefined && typeof x.title !== 'string') it.title = String(x.title);
+  if (x.dom !== undefined && !(Number.isInteger(x.dom) && (x.dom as number) >= 1 && (x.dom as number) <= 31)) delete it.dom;
   return it;
 }
 

@@ -1,4 +1,5 @@
 import { addDays, diff, dow, isIso, isWeekend, range } from './dates';
+import { matchesMonthly } from './recur';
 import { CHILDREN, isCalendarKind, ownersOf, PARENTS, type HolidayData, type Item, type Mode, type PersonId } from './types';
 
 export type ParentStatus = 'free' | 'office' | 'homeoffice' | 'vacation' | 'trip';
@@ -77,7 +78,7 @@ export function buildCalendar(allItems: Item[], hd: HolidayData): Calendar {
   // Index: Datum → Einträge (Zeiträume werden auf Tage ausgerollt, max. 400 Tage als Schutz vor Fehleingaben).
   // Einträge mit ungültigem Startdatum werden übersprungen, ein ungültiges/vertauschtes Ende zählt als eintägig.
   const CAP = 400;
-  const matchesRecur = (it: Item, d: string) => (it.recur === 'weekly' ? dow(d) === dow(it.start) : d.slice(8) === it.start.slice(8));
+  const matchesRecur = (it: Item, d: string) => (it.recur === 'weekly' ? dow(d) === dow(it.start) : matchesMonthly(it.start, d));
   const byDay = new Map<string, Item[]>();
   const birthdays: Item[] = [];
   // Serien (recur) werden nicht ausgerollt, sondern je Tag geprüft – so laufen Dauertermine ohne Enddatum

@@ -91,6 +91,7 @@ export interface Item {
   contact?: string; // event/info: Kontakt / Telefon
   recur?: Recur; // event: Wiederholung (start = erstes Vorkommen; end leer = ohne Serienende)
   every?: Every; // task: wiederkehrend – Abhaken setzt die nächste Fälligkeit
+  dom?: number; // task mit Monatsrhythmus: eigentlicher Tag im Monat (29–31), falls die Fälligkeit gerade in einem kürzeren Monat liegt
   lead?: Lead; // task: Frist mit Vorlauf (start = Ablauf-/Stichtag); bis zum Vorlauf „vorgemerkt“
   ask?: Ask; // event/task: Übernahme-Anfrage an den Partner
   parent?: string; // check: Id der Checkliste · shop: Id der Einkaufsliste

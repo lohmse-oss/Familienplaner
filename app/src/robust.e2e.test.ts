@@ -115,6 +115,58 @@ describe('Abgleich: hängt nie dauerhaft', () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(seen[0]).toEqual({ since: 0, n: 1 });
   });
+
+  it('Server unter gleicher Adresse neu aufgesetzt: App merkt es an der Kennung und lädt alles wieder hoch', async () => {
+    const store = await fresh();
+    vi.stubGlobal('fetch', server(() => ok({ rev: 500, role: 'write', epoch: 'alt', items: [] })));
+    store.saveItem({ id: 'eigen', kind: 'event', title: 'Bleibt', start: '2027-03-10', end: '2027-03-10', persons: [] });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(localStorage.getItem('fp.rev')).toBe('500');
+    expect(JSON.parse(localStorage.getItem('fp.epoch')!)).toBe('alt');
+    expect(JSON.parse(localStorage.getItem('fp.dirty')!)).toEqual([]);
+
+    // leere Datenbank, neue Kennung – ohne dass sich an der Adresse etwas geändert hat
+    const seen: { since: number; ids: string[] }[] = [];
+    vi.stubGlobal('fetch', server((b) => (seen.push({ since: b.since, ids: b.items.map((i) => i.id) }), ok({ rev: b.items.length ? 900 : b.since, role: 'write', epoch: 'neu', items: [] }))));
+    await store.sync();
+    await vi.advanceTimersByTimeAsync(2_000); // der Folgelauf startet von selbst
+    expect(seen[0]).toEqual({ since: 500, ids: [] }); // erster Kontakt: noch ahnungslos
+    expect(seen[1]).toEqual({ since: 0, ids: ['eigen'] }); // danach: von vorn, mit dem ganzen Bestand
+    expect(JSON.parse(localStorage.getItem('fp.epoch')!)).toBe('neu');
+    expect(localStorage.getItem('fp.rev')).toBe('900');
+    expect(JSON.parse(localStorage.getItem('fp.dirty')!)).toEqual([]);
+    expect(seen).toHaveLength(2); // kein Dauerlauf
+  });
+
+  it('lange offline: vollständiger Stand entfernt, was auf dem Server längst gelöscht ist – Eigenes bleibt', async () => {
+    const DAY = 86_400_000;
+    const now = Date.now();
+    vi.resetModules();
+    localStorage.clear();
+    localStorage.setItem('fp.settings', JSON.stringify({ server: 'https://sync.test', code: 'geheim', me: 'sebastian' }));
+    const ev = (id: string, updated: number, extra = {}) => ({ id, kind: 'event', title: id, start: '2027-03-10', end: '2027-03-10', persons: [], updated, ...extra });
+    localStorage.setItem(
+      'fp.items',
+      JSON.stringify([
+        ev('zombie', now - 400 * DAY), // auf dem Server gelöscht, Löschung schon aufgeräumt
+        ev('bleibt', now - 400 * DAY), // gibt es dort noch
+        ev('ungesendet', now - 400 * DAY), // noch nicht hochgeladen
+        ev('jung', now - 5 * DAY), // jünger als die Aufräum-Grenze: nie anfassen
+        ev('alte-loeschung', now - 300 * DAY, { deleted: true }), // abgeglichene Löschung: wird vergessen
+        ev('offene-loeschung', now - 300 * DAY, { deleted: true }), // noch nicht hochgeladen: erst senden
+      ]),
+    );
+    localStorage.setItem('fp.dirty', JSON.stringify(['ungesendet', 'offene-loeschung']));
+    localStorage.setItem('fp.rev', String(now - 250 * DAY));
+    const store = await import('./store');
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', server((b) => (sent.push(...b.items.map((i) => i.id)), ok({ rev: now, role: 'write', epoch: 'e', full: true, purged: now - 200 * DAY, items: [ev('bleibt', now - 400 * DAY)] })))); // Server liefert das Gesendete nicht zurück (z. B. abgelehnt)
+    await store.sync();
+    expect(sent.sort()).toEqual(['offene-loeschung', 'ungesendet']); // die Löschung erreicht den Server …
+    const ids = (JSON.parse(localStorage.getItem('fp.items')!) as { id: string }[]).map((i) => i.id).sort();
+    expect(ids).toEqual(['bleibt', 'jung', 'ungesendet']); // … und darf danach auch hier vergessen werden
+    expect(store.getSyncState().status).toBe('idle');
+  });
 });
 
 describe('Darstellungsfehler: Oberfläche fängt sich selbst', () => {
@@ -179,5 +231,35 @@ describe('Darstellungsfehler: Oberfläche fängt sich selbst', () => {
     expect(document.querySelector('.sheet')).not.toBeNull();
     expect((document.querySelector('.sheet input[type="text"]') as HTMLInputElement | null)?.value).toBe('Ausweis');
     expect(readErrors()).toEqual([]);
+  });
+});
+
+describe('Kalender-Import in den Einstellungen', () => {
+  it('Serie und Zeitzone kommen an; Vereinfachtes wird benannt und nicht mitgespeichert', async () => {
+    vi.resetModules();
+    localStorage.clear();
+    document.body.innerHTML = '';
+    const { Settings } = await import('./ui/Settings');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    render(h(Settings, { focus: undefined }), root);
+    const area = root.querySelector<HTMLTextAreaElement>('textarea[placeholder^="ICS"]')!;
+    area.value = [
+      'BEGIN:VCALENDAR',
+      ...['DTSTART:20270308T150000Z', 'RRULE:FREQ=WEEKLY;UNTIL=20270405', 'SUMMARY:Turnen'],
+      ...['DTSTART;VALUE=DATE:20270310', 'RRULE:FREQ=WEEKLY;INTERVAL=2', 'SUMMARY:Altpapier'],
+    ]
+      .map((l) => (l.startsWith('DTSTART') ? `BEGIN:VEVENT\r\n${l}` : l.startsWith('SUMMARY') ? `${l}\r\nEND:VEVENT` : l))
+      .concat('END:VCALENDAR')
+      .join('\r\n');
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    [...root.querySelectorAll('button')].find((b) => b.textContent === 'Importieren')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(root.textContent).toContain('2 Termine importiert, davon 1 als Serie. Hinweis: Serie nur als Einzeltermin übernommen.');
+    const saved = JSON.parse(localStorage.getItem('fp.items')!) as Record<string, unknown>[];
+    expect(saved.find((i) => i.title === 'Turnen')).toMatchObject({ start: '2027-03-08', end: '2027-04-05', time: '16:00', recur: 'weekly' });
+    expect(saved.find((i) => i.title === 'Altpapier')).toMatchObject({ start: '2027-03-10', end: '2027-03-10' });
+    expect(saved.some((i) => 'hint' in i)).toBe(false);
   });
 });

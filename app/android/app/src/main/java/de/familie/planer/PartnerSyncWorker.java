@@ -38,6 +38,11 @@ public class PartnerSyncWorker extends Worker {
                 sp.edit().putLong("seen", rev).apply();
                 return Result.success();
             }
+            if (res.optBoolean("full", false)) {
+                // vollständiger Stand (Gerät war sehr lange weg): das sind keine „neuen“ Änderungen – nichts melden
+                if (rev > seen) sp.edit().putLong("seen", rev).apply();
+                return Result.success();
+            }
             List<JSONObject> changes = PartnerSync.partnerChanges(res.getJSONArray("items"), me);
             // Nur als gesehen merken, wenn der Hinweis wirklich angezeigt wurde (oder es nichts zu melden gab).
             // Sonst zeigt die App die Änderungen beim nächsten Öffnen selbst.

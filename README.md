@@ -66,6 +66,10 @@ Der Lese-Code wird beim Server als Secret gesetzt: `npx wrangler secret put READ
 
 Der Server (`worker/`) muss nach Änderungen neu deployt werden: `cd worker && npx wrangler deploy`.
 
+**Neues Handy / Backup:** Die App-Daten (Familiencode, Familienplan) landen bewusst nicht im Google-Konto-Backup. Beim direkten Umzug von Handy zu Handy (Android 12+) kommen sie mit; sonst auf dem neuen Gerät Server und Familiencode eintragen – der Plan kommt vom Server. Nur die Einstellungen des Geräts (Aussehen, Erinnerungen) sind dann neu zu wählen.
+
+**Server neu aufgesetzt:** Bekommt der Server unter gleicher Adresse eine neue, leere Datenbank, merken das die Apps beim nächsten Abgleich und laden ihren Bestand von selbst wieder hoch. (Wird dagegen ein *älterer Stand derselben Datenbank* zurückgespielt, erkennt die App das nicht – dann einmal unter *Synchronisierung* die Server-Adresse ändern und wieder zurückstellen; das stößt denselben vollständigen Abgleich an.)
+
 ## Entwicklung
 ```bash
 cd app && npm install
