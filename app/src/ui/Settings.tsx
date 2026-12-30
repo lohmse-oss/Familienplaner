@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { BUILD } from '../build';
+import { clearErrors, readErrors } from '../errlog';
 import { fmt, today } from '../core/dates';
 import { parseIcs } from '../core/ics';
 import { LEAD_CHOICES, LEAD_LABEL, buildNotices, type DayFreq, type LeadChoice, type NoticeCat } from '../core/notify';
@@ -31,6 +32,7 @@ const DAY_FREQ_LABEL: Record<DayFreq, string> = { daily: 'T\u00e4glich', workday
 export function Settings({ focus }: { focus?: string }) {
   const { settings, sync: st, hd, cal, readOnly } = useStore();
   const isOpen = (id: string, dflt = false) => (focus ? focus === id : dflt);
+  const [errors, setErrors] = useState(readErrors);
   useEffect(() => {
     if (focus) setTimeout(() => document.getElementById(`set-${focus}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 80);
   }, []);
@@ -193,6 +195,28 @@ export function Settings({ focus }: { focus?: string }) {
         <div class="kv"><span>Gebaut am</span><b>{new Date(BUILD.builtAt).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}</b></div>
         <div class="kv"><span>Ferien & Feiertage</span><b>Stand {fmt(hd.fetchedAt)}</b></div>
         <p class="hint">Die Build-Nummer steht auch auf der Release-Seite bei GitHub („Aktuelle APK (Build …)“). So erkennst du, ob beide Handys dieselbe Version haben.</p>
+        <label>Diagnose</label>
+        {errors.length === 0 ? (
+          <p class="hint">Keine Fehler aufgezeichnet.</p>
+        ) : (
+          <>
+            <p class="hint">Die letzten {errors.length} Fehler auf diesem Handy (neueste zuerst). Hilft bei der Fehlersuche, wenn die App hängt oder etwas nicht reagiert.</p>
+            <div class="errlog">
+              {[...errors].reverse().map((e) => (
+                <div key={e.at} class="errlog-row">
+                  <b>{new Date(e.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'medium' })} · {e.where}</b>
+                  <span>{e.msg}</span>
+                  {e.stack && <small class="mono">{e.stack}</small>}
+                </div>
+              ))}
+            </div>
+            <div class="actions">
+              <button class="btn small" onClick={() => { void navigator.clipboard?.writeText(`Familienplaner ${BUILD.version} (${BUILD.commit})\n` + errors.map((e) => `${new Date(e.at).toISOString()} [${e.where}] ${e.msg}\n${e.stack ?? ''}`).join('\n')); }}>Kopieren</button>
+              <span class="grow" />
+              <button class="btn small" onClick={() => { clearErrors(); setErrors([]); }}>Liste leeren</button>
+            </div>
+          </>
+        )}
       </Group>
     </div>
   );

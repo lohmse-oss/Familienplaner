@@ -1,4 +1,4 @@
-import { addDays } from './dates';
+import { addDays, isIso } from './dates';
 import type { Every, Item, Lead } from './types';
 
 /** Monate addieren; gibt es den Tag im Zielmonat nicht (31.), gilt der letzte Tag des Monats. */
@@ -31,8 +31,12 @@ export function nextDue(due: string, every: Every): string {
 }
 
 /** Ab diesem Tag steht eine Frist an (Ablaufdatum minus Vorlauf). */
+const LEAD_MONTHS: Partial<Record<Lead, number>> = { '1m': 1, '3m': 3, '6m': 6, '1y': 12 };
 export function remindFrom(due: string, lead: Lead): string {
-  return lead === '2w' ? addDays(due, -14) : addMonths(due, -{ '1m': 1, '3m': 3, '6m': 6, '1y': 12 }[lead]);
+  if (!isIso(due)) return due; // noch kein Datum gewählt (Formular) bzw. defekter Eintrag
+  if (lead === '2w') return addDays(due, -14);
+  const months = LEAD_MONTHS[lead];
+  return months === undefined ? due : addMonths(due, -months); // unbekannter Vorlauf (neuere App-Version): wie ohne Vorlauf
 }
 
 /** Frist, die noch nicht ansteht: offen, mit Vorlauf, Erinnerung liegt in der Zukunft. Zählt nicht als „offen“. */

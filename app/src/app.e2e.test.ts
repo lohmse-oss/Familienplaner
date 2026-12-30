@@ -434,6 +434,18 @@ describe('E2E: Urlaubsplanung, Verlauf, Event-Uhrzeit, Wochenkarte, Undo, Monkey
   });
 
   /** Erster Arbeitstag ab `from` (mit Feiertagen aus dem gebündelten Stand). */
+  /** Nächster Arbeitstag ohne Schulferien – sonst hängt das Ergebnis vom Tag ab, an dem der Test läuft (Ferien liefern einen eigenen Betreuungsgrund). */
+  const schoolday = async (from: string) => {
+    const { buildCalendar } = await import('./core/calendar');
+    const hd = (await import('./data/holidays.json')).default as never;
+    const c = buildCalendar([], hd);
+    let d = from;
+    for (let i = 0; i < 25; i++) {
+      if (c.day(d).workday && !c.day(d).school.length) return d;
+      d = addDays(d, 1);
+    }
+    return d;
+  };
   const workday = async (from: string) => {
     const { buildCalendar } = await import('./core/calendar');
     const hd = (await import('./data/holidays.json')).default as never;
@@ -499,7 +511,7 @@ describe('E2E: Urlaubsplanung, Verlauf, Event-Uhrzeit, Wochenkarte, Undo, Monkey
     const { saveItem, updateSettings } = await import('./store');
     updateSettings({ me: 'sebastian', server: '', code: '' });
     // +40 Tage: außerhalb der Daten der Vortests, aber innerhalb der ersten 70 Verlaufstage
-    const d = await workday(addDays(today(), 40));
+    const d = await schoolday(addDays(today(), 40));
     const d2 = await workday(addDays(d, 1));
     saveItem({ id: 'v1', kind: 'presence', start: d, end: d, persons: ['sebastian'], mode: 'homeoffice', updated: 0 } as never);
     saveItem({ id: 'v2', kind: 'presence', title: 'Messe', start: d, end: d, persons: ['betty'], mode: 'trip', updated: 0 } as never);

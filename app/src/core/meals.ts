@@ -24,7 +24,7 @@ export const mealOn = (items: Item[], date: string) => items.find((i) => isMeal(
 /** Nächster freier Tag nach t0 (keine Mahlzeit geplant; heute zählt nicht) – Pool-Eintrag landet default darauf. */
 export function nextFreeMealDay(items: Item[], t0: string): string {
   const end = addDays(t0, 400);
-  for (let d = addDays(t0, 1); d <= end; d = addDays(d, 1)) if (!mealOn(items, d)) return d;
+  for (let d = addDays(t0, 1), n = 0; n < 400 && d <= end; d = addDays(d, 1), n++) if (!mealOn(items, d)) return d;
   return addDays(t0, 1);
 }
 

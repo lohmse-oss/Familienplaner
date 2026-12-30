@@ -166,14 +166,26 @@ export function Sheet(props: { title: string; onClose: () => void; children: Com
   const start = useRef<{ y: number; t: number } | null>(null);
   const onClose = useRef(props.onClose);
   onClose.current = props.onClose;
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const close = useRef(() => {
+    if (closeTimer.current !== undefined) return; // schließt schon – ein zweiter Tipp darf kein späteres Fenster mitschließen
     setClosing(true);
-    setTimeout(() => onClose.current(), 170);
+    closeTimer.current = setTimeout(() => {
+      onClose.current();
+      // Bleibt das Fenster danach doch stehen (Aufrufer hängt es nicht aus), muss es sichtbar und bedienbar
+      // bleiben – sonst läge ein unsichtbarer Schleier über der ganzen App.
+      closeTimer.current = setTimeout(() => {
+        closeTimer.current = undefined;
+        setClosing(false);
+        setDy(0);
+      }, 250);
+    }, 170);
   }).current;
 
   useEffect(() => {
     sheetStack.push(close);
     return () => {
+      clearTimeout(closeTimer.current);
       const i = sheetStack.indexOf(close);
       if (i >= 0) sheetStack.splice(i, 1);
     };

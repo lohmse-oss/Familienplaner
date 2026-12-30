@@ -15,7 +15,9 @@ import { VERB_TEXT, type Verb } from './core/describe';
 import type { WidgetStyle } from './core/widget';
 import { pushWidget } from './widget';
 import { learnedShopCat, parseShop } from './core/shop';
-import { PERSONS, withOwners, type ShopCat, type HolidayData, type Item, type Mode, type PersonId } from './core/types';
+import { PERSONS, personName, withOwners, type ShopCat, type HolidayData, type Item, type Mode, type PersonId } from './core/types';
+import { sanitizeHolidayData, sanitizeItem, sanitizeItems } from './core/sanitize';
+import { logError } from './errlog';
 
 export interface Settings {
   widgetStyle: WidgetStyle;
@@ -51,22 +53,28 @@ const read = <T,>(k: string, fallback: T): T => {
     return fallback;
   }
 };
-const write = (k: string, v: unknown) => {
+let storageFull = false;
+const write = (k: string, v: unknown): boolean => {
   try {
     localStorage.setItem(k, JSON.stringify(v));
-  } catch {
-    /* Speicher voll oder gesperrt – App läuft weiter */
+    storageFull = false;
+    return true;
+  } catch (e) {
+    // Speicher voll oder gesperrt – App läuft weiter, aber der Fehler bleibt nicht unbemerkt
+    if (!storageFull) logError('speicher', e);
+    storageFull = true;
+    return false;
   }
 };
 
-let items: Item[] = read(LS.items, []);
+let items: Item[] = sanitizeItems(read<unknown>(LS.items, [])); // auch alter/fremder Speicherstand darf die App nicht stoppen
 // ältere Version: Terminkategorie 'elternabend' -> 'schule'
 for (const i of items) if ((i.sub as string) === 'elternabend') i.sub = 'schule';
 // ältere Version: Infomappen-Kategorie 'groessen' entfällt -> 'sonstiges'
 for (const i of items) if (i.kind === 'fact' && (i.cat as string) === 'groessen') i.cat = 'sonstiges';
 let dirty = new Set<string>(read<string[]>(LS.dirty, []));
 let rev = read<number>(LS.rev, 0);
-let hd: HolidayData = read<HolidayData>(LS.hd, bundled as HolidayData);
+let hd: HolidayData = sanitizeHolidayData(read<unknown>(LS.hd, null)) ?? (bundled as HolidayData);
 if ((bundled as HolidayData).fetchedAt > hd.fetchedAt) hd = bundled as HolidayData; // neuere App-Version bringt neueren Stand mit
 export const DEFAULT_SERVER = 'https://familienplaner-sync.lohmse.workers.dev';
 let settings: Settings = { widgetStyle: 'dark', widgetScale: { nothing: 1.75, standard: 1, circle: 1.75 }, notifyPartner: true, theme: 'system', filter: 'all', calView: 'week', layers: ALL_LAYERS, role: 'write', me: 'sebastian', server: DEFAULT_SERVER, code: '', notify: true, notifyCats: ALL_NOTICE_CATS, noticePrefs: DEFAULT_NOTICE_PREFS, ...read<Partial<Settings>>(LS.settings, {}) };
@@ -113,6 +121,9 @@ export function useStore() {
 export function getCalendar(): Calendar {
   return (calendar ??= buildCalendar(items, hd));
 }
+
+/** Aktueller Abgleich-Status außerhalb von React (Tests, Diagnose). */
+export const getSyncState = (): SyncState => syncState;
 
 /** Server-Zugang + eigene Person für Aufrufe außerhalb von React (z. B. Termineinladung senden). */
 export const getAccess = () => ({ server: settings.server, code: settings.code, role: settings.role, me: settings.me });
@@ -167,8 +178,7 @@ export function showNotice(title: string, lines: string[]) {
 
 function announce(fresh: Remote[]) {
   if (!settings.notifyPartner || !fresh.length) return;
-  const by = fresh[0].by!;
-  const name = PERSONS[by].name;
+  const name = personName(fresh[0].by ?? '');
   const title = fresh.length === 1 ? `${name} ${VERB_TEXT[fresh[0]._verb ?? 'new']}` : `${name}: ${fresh.length} Änderungen`;
   const lines = fresh.slice(0, 3).map((r) => r._text!);
   if (fresh.length > 3) lines.push(`… und ${fresh.length - 3} weitere`);
@@ -244,7 +254,10 @@ export function saveItem(it: Omit<Item, 'updated' | 'by'> & Partial<Pick<Item, '
   }
   const cur = items.find((i) => i.id === it.id);
   // created: erstes Speichern (neu); ältere Einträge ohne Zeitpunkt gelten als „schon länger vorhanden“
-  const full: Item = { ...it, created: it.created ?? cur?.created ?? (cur ? 1 : Date.now()), updated: Date.now(), by: settings.me };
+  // updated muss streng wachsen – auch wenn die Uhr des Partnerhandys vorgeht. Sonst verwirft der Server die Änderung
+  // still (Last-Write-Wins) und beide Handys zeigen dauerhaft Verschiedenes.
+  const now = Date.now();
+  const full: Item = { ...it, created: it.created ?? cur?.created ?? (cur ? 1 : now), updated: Math.max(now, (cur?.updated ?? 0) + 1), by: settings.me };
   items = [...items.filter((i) => i.id !== full.id), full];
   dirty.add(full.id);
   persist();
@@ -530,10 +543,21 @@ rolloverMeals();
 scheduleRollover();
 
 export function updateSettings(patch: Partial<Settings>) {
+  const norm = (u: string) => u.trim().replace(/\/+$/, '').toLowerCase();
+  const serverChanged = 'server' in patch && norm(patch.server ?? '') !== norm(settings.server);
   settings = { ...settings, ...patch };
   write(LS.settings, settings);
   applyLook();
   if ('server' in patch || 'code' in patch) syncState = { status: configured() ? 'idle' : 'off' };
+  if (serverChanged) {
+    // anderer Server: von vorn abgleichen und den eigenen Bestand dorthin übertragen (sonst bliebe er nur lokal)
+    rev = 0;
+    write(LS.rev, rev);
+    if (settings.role !== 'read') {
+      dirty = new Set(items.map((i) => i.id));
+      write(LS.dirty, [...dirty]);
+    }
+  }
   emit();
   scheduleSoon();
   if (configured()) void sync();
@@ -550,37 +574,91 @@ function scheduleSoon() {
 }
 
 /* ---------- Synchronisierung (Cloudflare Worker + D1) ---------- */
+const SYNC_TIMEOUT_MS = 25_000; // eine Anfrage, die so lange keine Antwort liefert, gilt als gescheitert
+const SYNC_STUCK_MS = 90_000; // Notbremse: so lange darf ein Abgleich insgesamt höchstens „laufen“
+const PUSH_CHUNK = 300; // so viele geänderte Einträge je Anfrage (Rest folgt direkt im Anschluss)
+const HOLIDAY_EVERY_MS = 12 * 3600_000;
+
 let syncTimer: ReturnType<typeof setTimeout> | undefined;
 let running = false;
+let runningSince = 0;
+let runId = 0;
+let again = false; // während eines Laufs kam eine weitere Änderung – danach noch einmal abgleichen
 function syncSoon() {
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => void sync(), 800);
 }
 
+/**
+ * fetch mit Zeitlimit (gilt bis die Antwort vollständig gelesen ist). Ohne Limit kann eine Anfrage nach App-Wechsel,
+ * Netzwechsel oder Stromsparmodus für immer hängen – der Abgleich wäre dann bis zum Neustart der App blockiert.
+ */
+async function fetchJson(url: string, init: RequestInit, ms = SYNC_TIMEOUT_MS): Promise<{ status: number; ok: boolean; data: unknown }> {
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      ctl?.abort();
+      reject(new Error('Zeitüberschreitung'));
+    }, ms);
+  });
+  const run = (async () => {
+    const res = await fetch(url, { ...init, signal: ctl?.signal });
+    const data: unknown = await res.json().catch(() => null);
+    return { status: res.status, ok: res.ok, data };
+  })();
+  run.catch(() => {}); // läuft nach dem Zeitlimit ins Leere – keine „unbehandelte Ablehnung“
+  try {
+    return await Promise.race([run, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Promise mit Zeitlimit; danach gilt der Ersatzwert (für Aufrufe in die native Schicht). */
+const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
+  Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
+
 export async function sync(): Promise<void> {
   if (!settings.server || !settings.code) return;
-  if (running) return void syncSoon();
+  if (running) {
+    if (Date.now() - runningSince < SYNC_STUCK_MS) {
+      again = true; // kein Warten in einer Schleife – der laufende Abgleich startet danach selbst noch einmal
+      return;
+    }
+    logError('sync', new Error('Abgleich hing länger als 90 s – wird neu gestartet'));
+  }
+  const my = ++runId;
   running = true;
+  runningSince = Date.now();
+  again = false;
   syncState = { ...syncState, status: 'syncing' };
   emit();
+  let changed = false;
   try {
     const base = settings.server.replace(/\/+$/, '');
     const headers = { 'content-type': 'application/json', 'x-family-code': settings.code };
-    const push = settings.role === 'read' ? [] : items.filter((i) => dirty.has(i.id));
-    const res = await fetch(`${base}/api/sync`, { method: 'POST', headers, body: JSON.stringify({ since: rev, items: push }) });
+    const allDirty = settings.role === 'read' ? [] : items.filter((i) => dirty.has(i.id));
+    const push = allDirty.slice(0, PUSH_CHUNK);
+    if (allDirty.length > push.length) again = true;
+    const res = await fetchJson(`${base}/api/sync`, { method: 'POST', headers, body: JSON.stringify({ since: rev, items: push }) });
+    if (my !== runId) return; // ein neuerer Lauf hat übernommen
     if (res.status === 401) throw new Error('Familiencode falsch');
     if (res.status === 403) {
       // Server kennt uns nur mit Lesezugriff: eigene Änderungen verwerfen
       settings = { ...settings, role: 'read' };
       write(LS.settings, settings);
       dirty = new Set();
+      changed = true;
       throw new Error('Nur Lesezugriff');
     }
     if (!res.ok) throw new Error(`Server ${res.status}`);
-    const data = (await res.json()) as { rev: number; role?: 'write' | 'read'; items: Remote[] };
+    const data = res.data as { rev?: number; role?: 'write' | 'read'; items?: unknown[] } | null;
+    if (!data || typeof data.rev !== 'number' || !Array.isArray(data.items)) throw new Error('Antwort des Servers unlesbar');
     if (data.role && data.role !== settings.role) {
       settings = { ...settings, role: data.role, ...(data.role === 'read' ? { notifyPartner: false } : {}) };
       write(LS.settings, settings);
+      changed = true;
     }
     const since = rev;
 
@@ -589,7 +667,9 @@ export async function sync(): Promise<void> {
     const map = new Map(items.map((i) => [i.id, i]));
     const adopted = new Set<string>();
     const fresh: Remote[] = [];
-    for (const remote of data.items) {
+    for (const raw of data.items) {
+      const remote = sanitizeItem(raw) as Remote | null; // nichts Ungeprüftes übernehmen
+      if (!remote) continue;
       const { _rev, _text, _verb, ...clean } = remote;
       void _rev;
       void _text;
@@ -598,10 +678,13 @@ export async function sync(): Promise<void> {
       if (!local || clean.updated > local.updated) {
         map.set(clean.id, clean.kind === 'fact' && (clean.cat as string) === 'groessen' ? { ...clean, cat: 'sonstiges' } as Item : (clean as Item));
         adopted.add(clean.id);
-        if (since > 0 && clean.by && clean.by !== settings.me && remote._text) fresh.push(remote);
+        if (since > 0 && clean.by && clean.by !== settings.me && typeof remote._text === 'string') fresh.push(remote);
       }
     }
-    items = [...map.values()];
+    if (adopted.size) {
+      items = [...map.values()];
+      changed = true;
+    }
     // eigene Änderung per Last-Write-Wins verloren (neuere Version eines anderen Geräts hat gewonnen) -> Hinweis
     const lost = [...sent]
       .map((id) => map.get(id))
@@ -611,53 +694,99 @@ export async function sync(): Promise<void> {
         id: Date.now(),
         title: 'Änderung überschrieben',
         lines: [
-          ...lost.slice(0, 3).map((w) => `${w.title ?? w.kind} – neuere Version von ${PERSONS[w.by!].name}`),
+          ...lost.slice(0, 3).map((w) => `${w.title ?? w.kind} – neuere Version von ${personName(w.by ?? '')}`),
           ...(lost.length > 3 ? [`… und ${lost.length - 3} weitere`] : []),
         ],
       };
       clearTimeout(noticeTimer);
       noticeTimer = setTimeout(dismissNotice, 12000);
-      emit();
     }
     // nur als erledigt markieren, was zwischenzeitlich nicht erneut geändert wurde
+    const dirtyBefore = dirty.size;
     for (const id of sent) if (map.get(id)?.updated === sentVersions.get(id)) dirty.delete(id);
     for (const id of adopted) dirty.delete(id);
+    if (dirty.size !== dirtyBefore) changed = true;
+
+    // Einträge und Revision gehören zusammen auf die Platte – und zwar sofort. Wird die App dazwischen beendet,
+    // gingen sonst empfangene Änderungen verloren (Revision schon neu, Einträge noch alt). Scheitert das Speichern
+    // der Einträge (Speicher voll), bleibt die alte Revision stehen und der Server liefert sie beim nächsten Mal erneut.
+    const newRev = Math.max(rev, data.rev);
+    if (changed) {
+      const ok = write(LS.items, items);
+      write(LS.dirty, [...dirty]);
+      if (ok) write(LS.rev, newRev);
+    } else if (newRev !== rev) write(LS.rev, newRev);
+    rev = newRev;
 
     // Hinweise: nur was der Hintergrund-Abgleich (Android) noch nicht gemeldet hat
-    const seen = await nativeSeen();
-    announce(fresh.filter((r) => (r._rev ?? 0) > seen));
-    void nativeMarkSeen(data.rev);
-    rev = data.rev;
-    write(LS.rev, rev);
-
-    // Feiertage/Ferien (serverseitig aktuell gehalten)
-    try {
-      const h = await fetch(`${base}/api/holidays`, { headers });
-      if (h.ok) {
-        const fresh = (await h.json()) as HolidayData;
-        if (fresh.holidays?.length) {
-          hd = fresh;
-          write(LS.hd, hd);
-        }
-      }
-    } catch {
-      /* Offline-Stand bleibt */
+    if (fresh.length) {
+      const seen = await within(nativeSeen(), 3000, 0);
+      announce(fresh.filter((r) => (r._rev ?? 0) > seen));
     }
+    void nativeMarkSeen(data.rev);
+
     syncState = { status: 'idle', last: Date.now() };
     void nativeConfigure(settings.server, settings.code, settings.me, rev, settings.notifyPartner);
+    void refreshHolidays(base, headers); // entkoppelt: darf den Abgleich weder aufhalten noch scheitern lassen
   } catch (e) {
-    syncState = { status: 'error', last: syncState.last, msg: e instanceof Error ? e.message : String(e) };
+    if (my !== runId) return;
+    const msg = e instanceof Error ? e.message : String(e);
+    syncState = { status: 'error', last: syncState.last, msg: /abort|Zeitüberschreitung/i.test(msg) ? 'Server antwortet nicht' : msg };
   } finally {
-    running = false;
-    rolloverMeals();
-    persist();
+    if (my === runId) {
+      running = false;
+      rolloverMeals();
+      if (changed) persist();
+      else emit(); // nur der Status hat sich geändert – nicht alles neu speichern und neu berechnen
+      if (again && syncState.status !== 'error') syncSoon();
+    }
   }
 }
 
+/** Feiertage/Ferien (serverseitig aktuell gehalten) – höchstens alle 12 Stunden, mit Zeitlimit und Strukturprüfung. */
+let holidaysAt = 0;
+async function refreshHolidays(base: string, headers: Record<string, string>): Promise<void> {
+  if (Date.now() - holidaysAt < HOLIDAY_EVERY_MS) return;
+  holidaysAt = Date.now();
+  try {
+    const h = await fetchJson(`${base}/api/holidays`, { headers }, 15_000);
+    const next = h.ok ? sanitizeHolidayData(h.data) : null;
+    if (!next) {
+      holidaysAt = Date.now() - HOLIDAY_EVERY_MS + 30 * 60_000; // in einer halben Stunde erneut versuchen
+      return;
+    }
+    if (JSON.stringify(next) === JSON.stringify(hd)) return;
+    hd = next;
+    write(LS.hd, hd);
+    calendar = null;
+    emit();
+    scheduleSoon();
+  } catch {
+    holidaysAt = Date.now() - HOLIDAY_EVERY_MS + 30 * 60_000; /* Offline-Stand bleibt */
+  }
+}
+
+/** Zurück im Vordergrund (oder Netz wieder da): abgleichen, Datum/„heute“ neu zeichnen, Erinnerungen und Widget auffrischen. */
+let resumedAt = 0;
+export function appResumed() {
+  if (Date.now() - resumedAt < 1500) return; // mehrere Signale für dieselbe Rückkehr (WebView + Capacitor)
+  resumedAt = Date.now();
+  rolloverMeals();
+  scheduleRollover(); // Timer können im Hintergrund stehen geblieben sein
+  emit(); // Tageswechsel: Ansichten rechnen „heute“ neu
+  scheduleSoon();
+  void sync();
+}
+
+let started = false;
 export function startBackgroundSync() {
+  if (started) return; // nie doppelt registrieren (z. B. nach einem Neuaufbau der Oberfläche)
+  started = true;
   rolloverMeals();
   void sync();
   setInterval(() => document.visibilityState === 'visible' && void sync(), 60_000);
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void sync());
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && appResumed());
+  window.addEventListener('online', () => void sync());
+  window.addEventListener('pageshow', (e) => (e as PageTransitionEvent).persisted && appResumed());
   scheduleSoon();
 }

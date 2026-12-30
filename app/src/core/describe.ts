@@ -1,10 +1,10 @@
 import { dow, fmt, fmtShort, WD } from './dates';
-import { EVERY_LABEL, LEAD_LABEL, ownerNames, PERSONS, type Item, type PersonId } from './types';
+import { EVERY_LABEL, LEAD_LABEL, ownerNames, personName, type Item, type PersonId } from './types';
 
 export type Verb = 'new' | 'edit' | 'del';
 
 const MODE = { vacation: 'Urlaub', trip: 'Dienstreise', homeoffice: 'Homeoffice' } as const;
-const names = (ps: PersonId[]) => (ps.length >= 4 ? 'Familie' : ps.map((p) => PERSONS[p].name).join(', '));
+const names = (ps: PersonId[]) => (ps.length >= 4 ? 'Familie' : ps.map(personName).join(', '));
 
 /** „Do 14.07.2027“ bzw. „Mo 13.07.–Mi 14.07.2027“ */
 export function span(a: string, b: string): string {
@@ -57,7 +57,7 @@ export function describeChange(it: Item): { verb: Verb; text: string } | null {
   // Übernahme-Anfrage: der Hinweis an den Partner sagt, worum es geht
   if (it.ask && (it.kind === 'event' || it.kind === 'task')) {
     const a = it.ask;
-    if (a.state === 'open') text = `Bitte übernehmen (${PERSONS[a.to].name}): ${text}`;
+    if (a.state === 'open') text = `Bitte übernehmen (${personName(a.to)}): ${text}`;
     else if (a.state === 'accepted') text = `Übernimmt: ${text}`;
     else text = `Kann nicht übernehmen: ${text}`;
   }
@@ -71,7 +71,15 @@ export function describeChange(it: Item): { verb: Verb; text: string } | null {
  * Einträge geteilt/gekürzt – diese technischen Umbauten melden wir nicht zusätzlich.
  */
 export function annotateChanges<T extends Item>(items: T[]): (T & { _text?: string; _verb?: Verb })[] {
-  const described = items.map((it) => ({ it, d: describeChange(it) }));
+  // Ein einzelner unlesbarer Eintrag (fremde/neuere Datenform) darf nicht den ganzen Abgleich scheitern lassen
+  const safe = (it: T) => {
+    try {
+      return describeChange(it);
+    } catch {
+      return null;
+    }
+  };
+  const described = items.map((it) => ({ it, d: safe(it) }));
   const addedBy = new Set<string>();
   for (const { it, d } of described) if (d?.verb === 'new' && it.kind === 'presence' && it.by) addedBy.add(it.by);
   return described.map(({ it, d }) => {

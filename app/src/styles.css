@@ -696,3 +696,11 @@ h1, h2, h3 { margin: 0; }
 .rpick-grid .month { border: 0; padding: 0; background: none; }
 .rpick-sum { display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; margin-top: 6px; padding: 7px 10px; border-radius: 10px; background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .rpick-sum.pending { background: color-mix(in srgb, var(--maybe) 18%, transparent); }
+
+/* Auffangseite bei einem Darstellungsfehler + Diagnose-Liste (Einstellungen) */
+.crash { max-width: 520px; margin: 0 auto; padding: 18vh 22px 22px; }
+.crash h1 { font-size: 20px; margin: 0 0 8px; }
+.crash .actions { margin: 16px 0 10px; justify-content: flex-start; gap: 8px; }
+.errlog { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
+.errlog-row { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; font-size: 12.5px; }
+.errlog-row small { white-space: pre-wrap; word-break: break-word; color: var(--muted); font-size: 11px; }

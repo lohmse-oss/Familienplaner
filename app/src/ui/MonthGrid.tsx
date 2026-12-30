@@ -26,7 +26,7 @@ interface Props {
 export function MonthGrid({ year, month, cal, onDay, onLong, bridges, selected, edges, bands, layers, anchor = true, title = true }: Props) {
   const first = `${year}-${String(month + 1).padStart(2, '0')}-01`;
   const days: string[] = [];
-  for (let d = first; d.slice(5, 7) === first.slice(5, 7); d = addDays(d, 1)) days.push(d);
+  for (let d = first, n = 0; n < 31 && d.slice(5, 7) === first.slice(5, 7); d = addDays(d, 1), n++) days.push(d); // höchstens 31 Tage – auch bei unsinnigem Jahr
   const t = today();
   const timer = useRef<number | undefined>(undefined);
   const fired = useRef(false);

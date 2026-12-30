@@ -27,6 +27,8 @@ const MODE_DEF: { value: PlanMode; text: string; icon: IconName }[] = [
   { value: 'care', text: 'Schließtag / Betreuung nötig', icon: 'baby' },
   { value: 'cover', text: 'Betreuung durch Dritte', icon: 'hand' },
 ];
+/** Zuletzt angewendete Vorgabe („Planen“) – über das Schließen der Ansicht hinaus gemerkt. */
+let appliedPreset = 0;
 const MODES = MODE_DEF.map((m) => ({ value: m.value, label: <><Ic n={m.icon} size={15} /> {m.text}</> }));
 const VERB: Record<PlanMode, string> = { vacation: 'Urlaub', homeoffice: 'Homeoffice', office: 'Büro', care: 'Betreuungsbedarf', cover: 'Betreuung' };
 const CARE_PRESETS: { label: string; child: PersonId }[] = [
@@ -55,7 +57,7 @@ export function Year({ year, setYear, openDay, preset }: { year: number; setYear
   const [selMode, setSelMode] = useUiState<'range' | 'single'>('year.selMode', 'range');
   const [rg, setRg] = useUiState<{ start: string | null; end: string | null }>('year.rg', { start: null, end: null });
   const [multi, setMulti] = useState<Set<string>>(new Set());
-  const [mode, setModeRaw] = useUiState<PlanMode>('year.mode', 'vacation');
+  const [mode, setModeRaw] = useUiState<PlanMode>('year.mode', 'vacation', { accept: (m) => MODE_DEF.some((x) => x.value === m) });
   const [persons, setPersons] = useUiState<PersonId[]>('year.persons', [settings.me]);
   const [title, setTitle] = useUiState('year.title', ''); // Auswahl/Eingaben überstehen App-Wechsel
   const [away, setAway] = useUiState('year.away', false);
@@ -120,7 +122,8 @@ export function Year({ year, setYear, openDay, preset }: { year: number; setYear
 
   // Vorgabe von außen (z. B. „planen“ bei einer Betreuungslücke)
   useEffect(() => {
-    if (!preset) return;
+    if (!preset || preset.id === appliedPreset) return; // jede Vorgabe nur einmal – sonst käme sie bei jedem Öffnen der Jahresansicht wieder
+    appliedPreset = preset.id;
     reset();
     setSelMode('range');
     if (preset.mode) setModeRaw(preset.mode);
@@ -314,7 +317,7 @@ export function Year({ year, setYear, openDay, preset }: { year: number; setYear
           )}
 
           <div class="actions">
-            <button class="btn small" onClick={() => setMore(!more)}>{more ? <>Weniger <Ic n="up" size={14} /></> : <>{MODES.find((x) => x.value === mode)!.label} <Ic n="down" size={14} /></>}</button>
+            <button class="btn small" onClick={() => setMore(!more)}>{more ? <>Weniger <Ic n="up" size={14} /></> : <>{MODES.find((x) => x.value === mode)?.label ?? 'Art'} <Ic n="down" size={14} /></>}</button>
             {editing && <button class="btn danger small" onClick={remove}>Löschen</button>}
             {days.length === 1 && !editing && <button class="btn small" onClick={() => openDay(days[0])}>Details</button>}
             <span class="grow" />

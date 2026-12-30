@@ -233,4 +233,62 @@ describe('Termineinladung (/api/invite)', () => {
     expect((await call(e, '/api/invite', { method: 'POST', body: body(), ip })).status).toBe(429);
     expect((await call(e, '/api/invite', { method: 'POST', body: body(), ip: '203.0.113.8' })).status).toBe(200); // andere IP nicht betroffen
   });
+
+  describe('Härtung', () => {
+    let e: Env;
+    beforeEach(() => (e = env()));
+    const post = (items: unknown[], since = 0, code = 'geheim', ip?: string) => call(e, '/api/sync', { method: 'POST', body: JSON.stringify({ since, items }), code, ip });
+
+    it('Sperre gilt auch für den richtigen Code (sonst ließe sich trotz 429 weiterraten)', async () => {
+      const ip = '203.0.113.7';
+      for (let i = 0; i < 21; i++) await post([], 0, 'falsch', ip);
+      expect((await post([], 0, 'geheim', ip)).status).toBe(429);
+      expect((await post([], 0, 'geheim', '203.0.113.8')).status).toBe(200);
+    });
+
+    it('nimmt kein unmögliches Datum an (2026-13-41)', async () => {
+      await post([item('gut', 10), item('kaputt', 10, { start: '2026-13-41', end: '2026-13-41' }), item('ende', 10, { end: '9999-99-99' })]);
+      const data = (await (await post([], 0)).json()) as { items: { id: string }[] };
+      expect(data.items.map((i) => i.id)).toEqual(['gut']);
+    });
+
+    it('ein unlesbarer Eintrag legt den Abgleich nicht für alle lahm', async () => {
+      // fremde Datenform: keine persons, unbekannte Person in einer Anfrage, kaputtes JSON in der Tabelle
+      await post([item('a', 10, { persons: undefined, by: 'betty', created: 10 }), item('b', 11, { kind: 'task', ask: { from: 'oma', to: 'opa', state: 'open', at: 1 }, by: 'betty', created: 11 })]);
+      await e.DB.prepare(`INSERT INTO items (id, data, updated, rev) VALUES ('c', '{kaputt', 1, 5)`).run();
+      const res = await post([], 0);
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { items: { id: string }[] }).items.map((i) => i.id).sort()).toEqual(['a', 'b']);
+    });
+
+    it('kaputter Body (null) ergibt 400 statt Absturz', async () => {
+      expect((await call(e, '/api/sync', { method: 'POST', body: 'null' })).status).toBe(400);
+    });
+
+    it('Lesezugang bekommt weder private Infomappen-Karten noch Notizen', async () => {
+      await post([
+        item('f1', 10, { kind: 'fact', title: 'Kinderarzt', cat: 'kontakt' }),
+        item('f2', 11, { kind: 'fact', title: 'Kontonummer', cat: 'dokumente', private: true }),
+        item('nl', 12, { kind: 'list', noteList: true, title: 'Geschenke' }),
+        item('n1', 13, { kind: 'check', parent: 'nl', title: 'Fahrrad für Ida' }),
+        item('n2', 14, { kind: 'check', title: 'lose Notiz' }),
+        item('cl', 15, { kind: 'list', title: 'Packliste' }),
+        item('c1', 16, { kind: 'check', parent: 'cl', title: 'Zahnbürste' }),
+        item('ev', 17, { title: 'Turnen' }),
+      ]);
+      const read = (await (await post([], 0, 'nurlesen')).json()) as { rev: number; items: { id: string }[] };
+      expect(read.items.map((i) => i.id).sort()).toEqual(['c1', 'cl', 'ev', 'f1']);
+      const full = (await (await post([], 0)).json()) as { rev: number; items: { id: string }[] };
+      expect(full.items).toHaveLength(8);
+      expect(read.rev).toBe(full.rev); // Revision läuft trotzdem weiter – kein endloses Nachfragen
+    });
+
+    it('Revision stammt aus den gelieferten Zeilen; leerer Server lässt die bekannte Revision stehen', async () => {
+      const empty = (await (await post([], 1e15)).json()) as { rev: number; items: unknown[] };
+      expect(empty).toMatchObject({ rev: 1e15, items: [] });
+      await post([item('x', 5)]);
+      const d = (await (await post([], 0)).json()) as { rev: number; items: { _rev: number }[] };
+      expect(d.rev).toBe(d.items[d.items.length - 1]._rev);
+    });
+  });
 });

@@ -1,4 +1,4 @@
-import { addDays, diff, dow, isWeekend, range } from './dates';
+import { addDays, diff, dow, isIso, isWeekend, range } from './dates';
 import { CHILDREN, isCalendarKind, ownersOf, PARENTS, type HolidayData, type Item, type Mode, type PersonId } from './types';
 
 export type ParentStatus = 'free' | 'office' | 'homeoffice' | 'vacation' | 'trip';
@@ -68,29 +68,35 @@ export function buildCalendar(allItems: Item[], hd: HolidayData): Calendar {
   const items = allItems.filter((i) => !i.deleted);
 
   const holidays = new Map<string, string>();
-  for (const h of hd.holidays) for (const d of range(h.start, h.end)) holidays.set(d, h.name);
+  for (const h of hd.holidays ?? []) for (const d of range(h.start, h.end)) holidays.set(d, h.name);
   const school = new Map<string, string[]>();
-  for (const s of hd.school) {
+  for (const s of hd.school ?? []) {
     for (const d of range(s.start, s.end)) school.set(d, [...(school.get(d) ?? []), s.name]);
   }
 
   // Index: Datum → Einträge (Zeiträume werden auf Tage ausgerollt, max. 400 Tage als Schutz vor Fehleingaben).
-  // Wiederkehrende Einträge (recur) ohne Serienende laufen bis zum Cap; start ist das erste Vorkommen.
+  // Einträge mit ungültigem Startdatum werden übersprungen, ein ungültiges/vertauschtes Ende zählt als eintägig.
   const CAP = 400;
-  const matchesRecur = (it: Item, d: string) =>
-    !it.recur || (it.recur === 'weekly' ? dow(d) === dow(it.start) : d.slice(8) === it.start.slice(8));
+  const matchesRecur = (it: Item, d: string) => (it.recur === 'weekly' ? dow(d) === dow(it.start) : d.slice(8) === it.start.slice(8));
   const byDay = new Map<string, Item[]>();
   const birthdays: Item[] = [];
+  // Serien (recur) werden nicht ausgerollt, sondern je Tag geprüft – so laufen Dauertermine ohne Enddatum
+  // unbegrenzt weiter, statt 400 Tage nach dem ersten Vorkommen zu verschwinden.
+  const series: { it: Item; until: string | null }[] = [];
   for (const it of items) {
-    if (!isCalendarKind(it.kind)) continue;
+    if (!isCalendarKind(it.kind) || !isIso(it.start)) continue;
     if (it.kind === 'birthday') {
       birthdays.push(it);
       continue;
     }
-    const span = diff(it.start, it.end);
-    const end = span > CAP ? addDays(it.start, CAP) : it.recur && span <= 0 ? addDays(it.start, CAP) : it.end;
+    const endOk = isIso(it.end) && it.end >= it.start;
+    if (it.recur) {
+      series.push({ it, until: endOk && it.end > it.start ? it.end : null }); // Ende = Start bzw. leer: ohne Serienende
+      continue;
+    }
+    const last = endOk ? it.end : it.start;
+    const end = diff(it.start, last) > CAP ? addDays(it.start, CAP) : last;
     for (const d of range(it.start, end)) {
-      if (!matchesRecur(it, d)) continue;
       const l = byDay.get(d);
       if (l) l.push(it);
       else byDay.set(d, [it]);
@@ -103,7 +109,9 @@ export function buildCalendar(allItems: Item[], hd: HolidayData): Calendar {
     const weekend = isWeekend(date);
     const holiday = holidays.get(date);
     const workday = !weekend && !holiday;
-    const here = byDay.get(date) ?? [];
+    let here = byDay.get(date) ?? [];
+    const rec = series.filter(({ it, until }) => date >= it.start && (!until || date <= until) && matchesRecur(it, date)).map((x) => x.it);
+    if (rec.length) here = [...here, ...rec];
     const of = (k: Item['kind']) => here.filter((i) => i.kind === k);
 
     // Eltern: höchster Rang gewinnt (Dienstreise > Urlaub > Homeoffice)

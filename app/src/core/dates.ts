@@ -3,8 +3,16 @@ const pad = (n: number) => String(n).padStart(2, '0');
 
 export const parse = (s: string) => new Date(s + 'T00:00:00Z');
 export const iso = (d: Date) => d.toISOString().slice(0, 10);
+/** Echtes Kalenderdatum im Format YYYY-MM-DD? („2026-13-41“ oder „“ sind es nicht.) */
+export const isIso = (s: unknown): s is string => {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = parse(s);
+  return !Number.isNaN(d.getTime()) && iso(d) === s;
+};
+/** Tage addieren. Ein ungültiges Datum bleibt unverändert, statt eine Ausnahme zu werfen (Daten kommen auch vom Server). */
 export const addDays = (s: string, n: number) => {
   const d = parse(s);
+  if (Number.isNaN(d.getTime())) return s;
   d.setUTCDate(d.getUTCDate() + n);
   return iso(d);
 };
@@ -14,8 +22,14 @@ export const diff = (a: string, b: string) => Math.round((parse(b).getTime() - p
 export const isWeekend = (s: string) => dow(s) >= 5;
 export const weekStart = (s: string) => addDays(s, -dow(s));
 
+/** Obergrenze für Zeiträume (rund 55 Jahre) – schützt vor Endlosschleifen bei defekten Daten wie „9999-99-99“. */
+export const RANGE_MAX_DAYS = 20_000;
+/** Alle Tage von a bis b (inklusive). Ungültige oder vertauschte Daten liefern nichts. */
 export function* range(a: string, b: string): Generator<string> {
-  for (let d = a; d <= b; d = addDays(d, 1)) yield d;
+  const n = diff(a, b);
+  if (!(n >= 0)) return; // NaN (ungültiges Datum) oder b vor a
+  const last = Math.min(n, RANGE_MAX_DAYS);
+  for (let i = 0, d = a; i <= last; i++, d = addDays(d, 1)) yield d;
 }
 
 export function today(): string {

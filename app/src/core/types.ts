@@ -7,6 +7,9 @@ export const PERSONS: Record<PersonId, { name: string; adult: boolean; color: st
   irma: { name: 'Irma', adult: false, color: '#f0764a', soft: '#fde0d3' }, // Koralle
 };
 
+/** Name einer Person; unbekannte Kennungen (z. B. aus einer neueren App-Version) werden unverändert gezeigt statt abzustürzen. */
+export const personName = (p: string) => (PERSONS as Record<string, { name: string } | undefined>)[p]?.name ?? String(p);
+
 export const PARENTS: PersonId[] = ['sebastian', 'betty'];
 export const CHILDREN: PersonId[] = ['ida', 'irma'];
 export const ALL: PersonId[] = ['sebastian', 'betty', 'ida', 'irma'];
@@ -112,7 +115,7 @@ export const ownersOf = (it: Pick<Item, 'owner' | 'owners'>): PersonId[] => (it.
 /** Zuständige setzen – owner bleibt der erste (ältere App-Versionen sehen dann wenigstens einen). */
 export const withOwners = (list: PersonId[]): Pick<Item, 'owner' | 'owners'> => ({ owner: list[0] ?? null, owners: list.length > 1 ? list : undefined });
 /** „Sebastian“ bzw. „Sebastian & Betty“ */
-export const ownerNames = (it: Pick<Item, 'owner' | 'owners'>) => ownersOf(it).map((p) => PERSONS[p].name).join(' & ');
+export const ownerNames = (it: Pick<Item, 'owner' | 'owners'>) => ownersOf(it).map(personName).join(' & ');
 
 export interface Span {
   name: string;

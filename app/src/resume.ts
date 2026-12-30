@@ -29,6 +29,20 @@ export function saveUi(key: string, v: unknown) {
   }
 }
 
+/** Gesicherten UI-Zustand komplett verwerfen (z. B. wenn er nach einem Darstellungsfehler nicht mehr zu den Daten passt). */
+export function clearUi() {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(PREFIX)) keys.push(k);
+    }
+    for (const k of keys) localStorage.removeItem(k);
+  } catch {
+    /* Speicher gesperrt – dann bleibt es beim alten Stand */
+  }
+}
+
 /** Wie useState, aber übersteht einen Neustart der App (z. B. nach App-Wechsel). */
 export function useUiState<T>(key: string, init: T | (() => T), opts?: { clearOnUnmount?: boolean; accept?: (saved: T) => boolean }) {
   const [v, setV] = useState<T>(() => {

@@ -6,7 +6,7 @@ import { haptic } from './haptics';
 import { parseLink } from './links';
 import type { CalView, Tab } from './nav';
 import { useUiState } from './resume';
-import { dismissNotice, dismissUndo, sync as syncNow, undoLast, updateSettings, useStore } from './store';
+import { appResumed, dismissNotice, dismissUndo, sync as syncNow, undoLast, updateSettings, useStore } from './store';
 import { Birthdays } from './ui/Birthdays';
 import { CalNav } from './ui/CalNav';
 import { sheetStack } from './ui/common';
@@ -58,7 +58,7 @@ export function App() {
   const [tab, setTab] = useUiState<Tab>('tab', 'home'); // übersteht Neustart nach App-Wechsel
   const [stack, setStack] = useState<Tab[]>([]); // Verlauf für „zurück“
   const [weekOf, setWeekOf] = useState(weekStart(today()));
-  const [year, setYear] = useUiState('year', Number(today().slice(0, 4))); // Fokus auf heute (nach App-Wechsel: zuletzt gewähltes Jahr)
+  const [year, setYear] = useUiState('year', Number(today().slice(0, 4)), { accept: (y) => Number.isInteger(y) && y > 1990 && y < 2200 }); // Fokus auf heute (nach App-Wechsel: zuletzt gewähltes Jahr)
   const [sheet, setSheet] = useUiState<Sheet>('sheet', null); // offenes Fenster inkl. Entwurf (s. EditSheet)
   const [preset, setPreset] = useState<PlanPreset | undefined>();
   const [focusShop, setFocusShop] = useState(0);
@@ -135,6 +135,8 @@ export function App() {
       setView('week');
       nav('cal');
       openDay(l.date);
+    } else if (l.type === 'pick') {
+      if (!readOnly) setSheet({ t: 'pick' });
     } else if (l.what === 'shop') {
       nav('shop');
       setFocusShop((n) => n + 1);
@@ -142,6 +144,11 @@ export function App() {
       nav(l.what === 'task' ? 'tasks' : 'cal');
       setSheet({ t: 'edit', item: { kind: l.what } });
     }
+  };
+  // Hinweis-Banner antippen: zum Tag springen – aber kein offenes Formular (Entwurf!) dafür wegwerfen
+  const noticeTap = (date?: string) => {
+    if (date && sheet?.t !== 'edit' && sheet?.t !== 'fact') openDay(date);
+    dismissNotice();
   };
 
   /* ---------- Android: Zurück-Taste und Direktlinks ---------- */
@@ -169,6 +176,7 @@ export function App() {
         }),
       );
       await add(CapApp.addListener('appUrlOpen', (e) => linkRef.current(e.url)));
+      await add(CapApp.addListener('resume', () => appResumed())); // zurück im Vordergrund: abgleichen, „heute“ auffrischen
       const launch = await CapApp.getLaunchUrl();
       if (launch?.url) linkRef.current(launch.url);
     });
@@ -212,9 +220,12 @@ export function App() {
   const doRefresh = async () => {
     if (!settings.server || !settings.code) return;
     setRefreshing(true);
-    await syncNow();
-    haptic('success');
-    setTimeout(() => setRefreshing(false), 400);
+    try {
+      await syncNow();
+      haptic('success');
+    } finally {
+      setTimeout(() => setRefreshing(false), 400); // immer zurücksetzen – sonst bliebe „Gleiche ab …“ stehen
+    }
   };
 
   /* ---------- Startknopf lang drücken = neuer Eintrag (ersetzt den „+“-Knopf): immer die volle Auswahl ---------- */
@@ -274,6 +285,12 @@ export function App() {
         pullRef.current = 0;
         setPull(0);
       }}
+      onTouchCancel={() => {
+        // App-Wechsel mitten in der Geste: nichts auslösen, nur aufräumen
+        touch.current = null;
+        pullRef.current = 0;
+        setPull(0);
+      }}
     >
       <header class="top">
         {parent && <button class="back" onClick={back} aria-label="Zurück"><Ic n="left" size={24} sw={2.5} /></button>}
@@ -318,7 +335,7 @@ export function App() {
 
 
       {notice && (
-        <div class="notice" key={notice.id} onClick={() => { if (notice.date) openDay(notice.date); dismissNotice(); }}>
+        <div class="notice" key={notice.id} onClick={() => noticeTap(notice.date)}>
           <Ic n="bell" size={18} />
           <div class="grow">
             <b>{notice.title}</b>
@@ -385,7 +402,7 @@ export function App() {
         />
       )}
       {sheet?.t === 'fact' && <FactSheet key={sheet.item?.id ?? 'new'} initial={sheet.item} onClose={close} />}
-      {sheet?.t === 'edit' && <EditSheet key={sheet.item.id ?? `new:${sheet.item.ask?.at ?? ''}:${sheet.item.title ?? ''}`} initial={sheet.item} onClose={close} onCopy={(item) => setSheet({ t: 'edit', item })} />}
+      {sheet?.t === 'edit' && <EditSheet key={sheet.item.id ?? `new:${sheet.item.kind}:${sheet.item.start ?? ''}:${sheet.item.ask?.at ?? ''}:${sheet.item.title ?? ''}`} initial={sheet.item} onClose={close} onCopy={(item) => setSheet({ t: 'edit', item })} />}
     </div>
   );
 }
