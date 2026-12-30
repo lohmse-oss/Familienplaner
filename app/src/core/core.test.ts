@@ -9,7 +9,7 @@ import { relevant } from './filter';
 import { openNoteCount } from './notes';
 import { search, parseDateQuery } from './search';
 import { parseLink } from '../links';
-import { buildWidgetData } from './widget';
+import { buildWidgetData, widgetPlan } from './widget';
 import { agenda, weekWindow } from './agenda';
 import { overview } from './overview';
 import { isDormant, isDueSoon, nextDue, remindFrom } from './recur';
@@ -21,7 +21,7 @@ import { planPresence } from './presence';
 import { ALL_NOTICE_CATS, DEFAULT_NOTICE_PREFS, LEAD_CHOICES, buildNotices, leadDays, normalizeNoticePrefs, type LeadChoice, type NoticeCat } from './notify';
 import { budget, vacationReport } from './report';
 import { doneMeals, mealOn, nextFreeMealDay, overdueMeals, plannedMeals, poolMeals, swapMeals } from './meals';
-import { ownerNames, ownersOf, withOwners, type HolidayData, type Item, type PersonId } from './types';
+import { ownerNames, ownersOf, PERSONS, withOwners, type HolidayData, type Item, type PersonId } from './types';
 import { groupShop, guessShopCat, learnedShopCat, parseShop, shopText } from './shop';
 import { ingredientsOf, parseIngredients } from './meals';
 
@@ -618,7 +618,7 @@ describe('Widget-Daten', () => {
     expect(day14[3].detail).toBe('Irma · Praxis');
   });
 
-  it('home: Inhalt der Startseite (Heute/Morgen) fürs textbasierte Standard-Widget', () => {
+  it('Plan fürs Standard-Widget: Zeilen mit Uhrzeit, Symbol, Zusatz und Personenfarbe', () => {
     const cal = buildCalendar(
       [
         item({ kind: 'presence', mode: 'homeoffice', persons: ['betty'], start: '2027-07-12' }),
@@ -632,40 +632,47 @@ describe('Widget-Daten', () => {
       data,
     );
     const w = buildWidgetData(cal, '2027-07-12', new Date(2027, 6, 12, 8, 5));
-    expect(w.home).toHaveLength(2);
-    const [h0, h1] = w.home;
-    expect(h0.date).toBe('2027-07-12');
-    expect(h0.head).toBe('Heute, Mo 12.07.');
-    expect(h0.who).toBe('Sebastian: Büro · Betty: Homeoffice');
-    expect(h0.cov).toBe('maybe');
-    const texts0 = h0.lines.map((l) => l.text);
-    expect(texts0[0]).toBe('Mahlzeit: Nudeln');
-    expect(texts0[1]).toMatch(/^Ida: /); // Betreuungsbedarf (Sommerferien)
-    expect(texts0).toContain('15:30 Kinderarzt · Irma (offen)');
-    expect(texts0).toContain('18:00 Elternabend · Irma (Betty)');
-    expect(texts0).toContain('Aufgabe: Heute fällig (Sebastian)');
-    // Termine nach Uhrzeit sortiert: Kinderarzt (15:30) vor Elternabend (18:00)
-    expect(texts0.indexOf('15:30 Kinderarzt · Irma (offen)')).toBeLessThan(texts0.indexOf('18:00 Elternabend · Irma (Betty)'));
-    // alert: Termin ohne Zuständigen
-    expect(h0.lines.find((l) => l.text.includes('Kinderarzt'))!.alert).toBe(true);
-    expect(h0.lines.find((l) => l.text.includes('Elternabend'))!.alert).toBeFalsy();
-    // Morgen: Dienstreise + gap -> Betreuungsbedarf als alert, Geburtstag
-    expect(h1.date).toBe('2027-07-13');
-    expect(h1.head).toBe('Morgen, Di 13.07.');
-    expect(h1.who).toBe('Sebastian: Dienstreise (verreist) · Betty: Büro'); // away gilt wie im Briefing auch für Dienstreise
-    expect(h1.cov).toBe('gap');
-    expect(h1.lines.some((l) => l.text.startsWith('Ida:') && l.alert === true)).toBe(true);
-    expect(h1.lines.map((l) => l.text)).toContain('Geburtstag: Irma');
+    expect(w.at).toBe(new Date(2027, 6, 12, 8, 5).getTime());
+    expect(w.plans.map((p) => p.from)).toEqual(['2027-07-12', '2027-07-13']); // ab heute und ab morgen
+    const [d0, d1] = w.plans[0].days;
+    expect(w.plans[0].days).toHaveLength(7);
+    expect(d0.date).toBe('2027-07-12');
+    expect(d0.cov).toBe('maybe');
+    const main0 = d0.rows.map((r) => r.main);
+    // Ganztägiges zuerst, dann Termine nach Uhrzeit, zuletzt die Mahlzeit
+    expect(main0.indexOf('Kinderarzt')).toBeLessThan(main0.indexOf('Elternabend'));
+    expect(main0.indexOf('Betty · Homeoffice')).toBeLessThan(main0.indexOf('Kinderarzt'));
+    expect(d0.rows[d0.rows.length - 1]).toEqual({ ic: 'meal', main: 'Nudeln', link: 'meals' });
+    // Uhrzeit, Zusatz, Personenfarbe und Alarm getrennt
+    expect(d0.rows.find((r) => r.main === 'Kinderarzt')).toEqual({ ic: 'event', main: 'Kinderarzt', t: '15:30', sub: 'Irma · wer kümmert sich?', c: PERSONS.irma.color, alert: true });
+    expect(d0.rows.find((r) => r.main === 'Elternabend')).toEqual({ ic: 'event', main: 'Elternabend', t: '18:00', sub: 'Irma → Betty', c: PERSONS.betty.color });
+    expect(d0.rows.find((r) => r.main === 'Heute fällig')).toEqual({ ic: 'task', main: 'Heute fällig', sub: 'Sebastian', c: PERSONS.sebastian.color, link: 'tasks' });
+    expect(d0.rows.find((r) => r.ic === 'home')).toEqual({ ic: 'home', main: 'Betty · Homeoffice', c: PERSONS.betty.color });
+    expect(d0.rows.some((r) => r.ic === 'school' && /bis /.test(r.sub ?? ''))).toBe(true); // Sommerferien einmal mit „bis …“
+    // Morgen: Dienstreise, Betreuung ungeklärt als Alarm, Geburtstag
+    expect(d1.date).toBe('2027-07-13');
+    expect(d1.cov).toBe('gap');
+    expect(d1.rows.find((r) => r.ic === 'plane')).toEqual({ ic: 'plane', main: 'Sebastian · Dienstreise', sub: 'Messe', c: PERSONS.sebastian.color });
+    expect(d1.rows.find((r) => r.ic === 'cake')).toMatchObject({ main: 'Irma', sub: 'wird 17', link: 'birthdays' });
+    expect(d0.rows.find((r) => r.ic === 'school')?.alert).toBe(true); // die Lücke morgen färbt die Ferien-Zeile rot; der Tag selbst trägt cov = gap
+    // Der Plan ab morgen beginnt mit dem laufenden Zeitraum („noch bis …“) – er gilt, wenn das Widget über Nacht nicht aufgefrischt wurde
+    const n0 = w.plans[1].days[0];
+    expect(n0.date).toBe('2027-07-13');
+    expect(n0.rows.some((r) => r.ic === 'school' && /^noch bis /.test(r.sub ?? ''))).toBe(true);
+    expect(w.plans[0].days[1].rows.some((r) => r.ic === 'school')).toBe(false); // im Plan ab heute steht er nur am ersten Tag
+    // Wochenende zurückhaltender im Wochenstreifen
+    expect(w.days.filter((d) => d.off).map((d) => d.date).slice(0, 2)).toEqual(['2027-07-17', '2027-07-18']);
   });
 
-  it('home: leerer Tag -> "nichts Besonderes", Zeilen gedeckelt', () => {
-    const many = Array.from({ length: 10 }, (_, i) => item({ kind: 'event', sub: 'sonstiges', title: `T${i}`, start: '2027-07-17' }));
-    const w = buildWidgetData(buildCalendar(many, data), '2027-07-17', new Date(2027, 6, 17, 9, 0));
-    expect(w.home[0].head).toBe('Heute, Sa 17.07.');
-    expect(w.home[0].lines).toHaveLength(8); // gedeckelt auf HOME_LINE_CAP
-    const w2 = buildWidgetData(buildCalendar([], data), '2027-07-17', new Date(2027, 6, 17, 9, 0));
-    expect(w2.home[0].lines).toEqual([{ text: 'Heute nichts Besonderes.' }]);
-    expect(w2.home[1].lines).toEqual([{ text: 'Morgen nichts Besonderes.' }]);
+  it('Plan: leerer Tag ohne Zeilen, viele Einträge gedeckelt mit „more“', () => {
+    const many = Array.from({ length: 15 }, (_, i) => item({ kind: 'event', sub: 'sonstiges', title: `T${i}`, start: '2027-07-17' }));
+    const none = { ...data, holidays: [], school: [] };
+    const w = buildWidgetData(buildCalendar(many, none), '2027-07-17', new Date(2027, 6, 17, 9, 0));
+    expect(w.plans[0].days[0].rows).toHaveLength(12);
+    expect(w.plans[0].days[0].more).toBe(3);
+    const w2 = widgetPlan(buildCalendar([], none), '2027-07-17');
+    expect(w2.days).toHaveLength(7);
+    expect(w2.days.every((d) => d.rows.length === 0 && d.more === undefined)).toBe(true);
   });
 });
 
@@ -701,11 +708,10 @@ describe('Wochenkarte „Was läuft“ (Startseite + Text-Widget)', () => {
     expect(g2[0].lines[0].text).toBe('Betty: Urlaub (Ostsee) · noch bis Fr 19.03.');
   });
 
-  it('Widget bekommt die Wochenkarte mit Titel', () => {
-    const cal = buildCalendar([item({ kind: 'event', sub: 'sport', title: 'Turnen', owner: 'betty', persons: ['ida'], time: '16:00', start: '2027-03-17' })], data);
+  it('Widget-Plan: Termin mit Uhrzeit, Personen und Zuständigem', () => {
+    const cal = buildCalendar([item({ kind: 'event', sub: 'sport', title: 'Turnen', owner: 'betty', persons: ['ida'], time: '16:00', place: 'Halle', start: '2027-03-17' })], data);
     const w = buildWidgetData(cal, '2027-03-15', new Date(2027, 2, 15, 8, 0));
-    expect(w.weekTitle).toBe('Rest der Woche');
-    expect(w.week).toEqual([{ date: '2027-03-17', head: 'Mi 17.03.', lines: [{ text: '16:00 Turnen (Ida) → Betty' }] }]);
+    expect(w.plans[0].days[2]).toEqual({ date: '2027-03-17', cov: 'none', rows: [{ ic: 'event', main: 'Turnen', t: '16:00', sub: 'Ida → Betty · Halle', c: PERSONS.betty.color }] });
   });
 });
 
@@ -1131,7 +1137,7 @@ describe('Mehrere Zuständige', () => {
     const trip2 = item({ kind: 'presence', mode: 'trip', persons: ['betty'], start: '2027-03-16' });
     expect(buildCalendar([e, trip, trip2], data).day('2027-03-16').warnings).toEqual(['Elternabend: Sebastian & Betty sind nicht vor Ort']);
     const w = buildWidgetData(buildCalendar([e], data), '2027-03-16', new Date(2027, 2, 16, 8, 0));
-    expect(w.home[0].lines.map((l) => l.text)).toContain('· Elternabend (Sebastian & Betty)');
+    expect(w.plans[0].days[0].rows.find((r) => r.main === 'Elternabend')?.sub).toBe('→ Sebastian & Betty');
   });
 });
 
@@ -1233,7 +1239,7 @@ describe('Notizen', () => {
       data,
     );
     const w = buildWidgetData(cal, '2027-07-12', new Date(2027, 6, 12, 8, 0));
-    expect(w.home[0].lines.map((l) => l.link)).toEqual(expect.arrayContaining(['tasks', 'meals']));
-    expect(w.week.flatMap((d) => d.lines).find((l) => l.text.startsWith('Geburtstag'))?.link).toBe('birthdays');
+    expect(w.plans[0].days[0].rows.map((r) => r.link)).toEqual(expect.arrayContaining(['tasks', 'meals']));
+    expect(w.plans[0].days.flatMap((d) => d.rows).find((r) => r.ic === 'cake')?.link).toBe('birthdays');
   });
 });

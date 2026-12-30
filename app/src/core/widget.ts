@@ -1,10 +1,10 @@
 import type { Calendar, Coverage, DayInfo } from './calendar';
-import { addDays, ageOn, dow, fmtShort, WD } from './dates';
+import { addDays, ageOn } from './dates';
 import { MODE_LABEL, ownerNames, PARENTS, PERSONS, type Item, type Kind, type PersonId } from './types';
 import { isDormant } from './recur';
-import { dayTag, evText, needsOwner, timeOn } from './calendar';
+import { dayTag, timeOn } from './calendar';
 import { mealOn } from './meals';
-import { agenda, weekWindow, type AgendaIcon } from './agenda';
+import { agenda, type AgendaIcon, type AgendaLine } from './agenda';
 import { shopText } from './shop';
 import { openNoteCount } from './notes';
 
@@ -14,6 +14,7 @@ export interface WidgetDay {
   date: string;
   n: number; // wie viele Einträge stehen an diesem Tag an (Termine, Aufgaben, Geburtstage, Infos, Betreuungsbedarf, Urlaub/Dienstreise)
   cov: Coverage; // Betreuungs-Ampel (rot = ungeklärt)
+  off?: boolean; // Wochenende/Feiertag – der Wochenstreifen im Standard-Widget setzt den Tag zurückhaltender
 }
 export interface WidgetEntry {
   date: string; // YYYY-MM-DD
@@ -39,27 +40,34 @@ export interface WidgetData {
   taskN: number; // aktive (offene) Aufgaben
   taskToday: number; // davon heute fällig
   taskOverdue: number; // davon überfällig (vor heute)
-  home: WidgetHomeDay[]; // heute + morgen: Inhalt der Startseite (Wer-Zeile + Einträge) – Standard-Widget (Text)
-  weekTitle: string; // „Rest der Woche“ / „Nächste Woche“ – Abschnitt im Standard-Widget
-  week: WidgetWeekDay[]; // was läuft ab übermorgen (wie die Wochenkarte der Startseite), je Tag Kopf + Punkte
+  at: number; // Zeitpunkt der Daten (ms) – das Widget erkennt daran einen veralteten Stand
+  plans: WidgetPlan[]; // Tagesplan fürs Standard-Widget: einmal ab heute, einmal ab morgen (s. WidgetPlan)
 }
-export interface WidgetWeekDay {
-  date: string;
-  head: string; // „Mi 23.12.“
-  lines: WidgetHomeLine[];
-}
-export interface WidgetHomeLine {
-  text: string; // fertige Zeile, z. B. "15:00 Kinderarzt · Irma (Betty)"
-  alert?: boolean; // rot hervorheben (z. B. Betreuung ungeklärt, Termin ohne Zuständigen, überfällig)
+export type WidgetIcon = 'meal' | 'flag' | 'school' | 'palm' | 'plane' | 'home' | 'baby' | 'hand' | 'event' | 'ticket' | 'task' | 'cake' | 'warn';
+/** Eine Zeile im Standard-Widget: links Uhrzeit oder Symbol, daneben Titel und (gedimmt) Zusatz. */
+export interface WidgetRow {
+  ic: WidgetIcon; // Symbol, wenn keine Uhrzeit da ist
+  main: string; // Titel
+  t?: string; // „15:00“ (fehlt = ganztägig)
+  sub?: string; // Personen, Ort, „bis Fr 25.12.“ …
+  c?: string; // Farbe der Person (#rrggbb) für den Balken links; fehlt = Familie
+  alert?: boolean; // rot: Betreuung ungeklärt, Termin ohne Zuständigen, Warnung
   link?: string; // Sprungziel beim Antippen (ohne Schema, s. links.ts); fehlt = der Tag
 }
-export interface WidgetHomeDay {
+export interface WidgetPlanDay {
   date: string;
-  head: string; // "Heute, Mo 12.07." bzw. "Morgen, Di 13.07."
-  who: string; // Wer-Zeile der Startseite: "Sebastian: Homeoffice · Betty: Büro"
-  whoNote: string; // nur Abweichungen vom Büro ("Sebastian: Homeoffice"), leer = alle wie immer – Text-Widget
   cov: Coverage;
-  lines: WidgetHomeLine[]; // wie die Heute/Morgen-Karten: Mahlzeit, Feiertag, Betreuung, Termine, Aufgaben, Geburtstage
+  rows: WidgetRow[];
+  more?: number; // so viele weitere Zeilen passten nicht (ROW_CAP)
+}
+/**
+ * Der Plan der nächsten Tage. Mehrtägiges (Urlaub, Ferien …) steht nur am ersten Tag mit „bis …“.
+ * Damit das auch morgens stimmt, bevor jemand die App geöffnet hat (das Widget rechnet nicht selbst),
+ * liegt der Plan doppelt vor: ab heute und ab morgen. Das Widget nimmt den, der zum echten Datum passt.
+ */
+export interface WidgetPlan {
+  from: string;
+  days: WidgetPlanDay[];
 }
 export interface WidgetScales {
   nothing: number;
@@ -108,41 +116,32 @@ function dayEntries(d: DayInfo): WidgetEntry[] {
   return out;
 }
 
-const WSTATUS: Record<string, string> = { free: 'frei', ...MODE_LABEL };
-const HOME_LINE_CAP = 8; // Schutz fürs Widget-Payload
-const AGENDA_LINK: Partial<Record<AgendaIcon, string>> = { tasks: 'tasks', cake: 'birthdays' };
+const PLAN_DAYS = 7; // so viele Tage zeigt die Liste im Standard-Widget
+const ROW_CAP = 12; // Zeilen je Tag – Schutz fürs Widget-Payload
+const ICON: Record<AgendaIcon, WidgetIcon> = { flag: 'flag', school: 'school', palm: 'palm', plane: 'plane', home: 'home', baby: 'baby', hand: 'hand', addcal: 'event', ticket: 'ticket', tasks: 'task', cake: 'cake', warn: 'warn' };
+const ROW_LINK: Partial<Record<AgendaIcon, string>> = { tasks: 'tasks', cake: 'birthdays' };
 
-/** Inhalt einer Startseite-Karte (Heute/Morgen): Wer-Zeile + Eintragszeilen – Basis fürs textbasierte Standard-Widget. */
-function homeDay(cal: Calendar, date: string, todayStr: string): WidgetHomeDay {
-  const d = cal.day(date);
-  const isToday = date === todayStr;
-  const head = `${isToday ? 'Heute' : 'Morgen'}, ${WD[dow(date)]} ${fmtShort(date)}`;
-  const who = PARENTS.map((p) => {
-    const s = d.parents[p];
-    return `${PERSONS[p].name}: ${WSTATUS[s.status] ?? s.status}${s.away ? ' (verreist)' : ''}`;
-  }).join(' · ');
-  const whoNote = PARENTS.filter((p) => d.parents[p].status !== 'office' && d.parents[p].status !== 'free')
-    .map((p) => `${PERSONS[p].name}: ${WSTATUS[d.parents[p].status]}${d.parents[p].away ? ' (verreist)' : ''}`)
-    .join(' · ');
-  const lines: WidgetHomeLine[] = [];
-  const meal = mealOn(cal.items, date);
-  if (meal) lines.push({ text: `Mahlzeit: ${meal.title ?? ''}`, link: 'meals' });
-  if (d.holiday) lines.push({ text: d.holiday });
-  for (const n of d.needs) lines.push({ text: `${PERSONS[n.child].name}: ${n.reason}`, alert: d.coverage === 'gap' });
-  for (const c of d.cover) lines.push({ text: `Betreuung durch ${c.title || 'Dritte'}` });
-  const evs = [...d.events].sort((a, b) => (timeOn(a, date) ?? '').localeCompare(timeOn(b, date) ?? ''));
-  for (const e of evs) {
-    const t = timeOn(e, date);
-    const tag = dayTag(e, date);
-    const persons = e.persons.length ? ` · ${names(e.persons)}` : '';
-    const owner = e.owner ? ` (${ownerNames(e)})` : needsOwner(e) ? ' (offen)' : '';
-    lines.push({ text: `${t ?? '·'} ${e.title ?? 'Termin'}${tag ? ` · ${tag}` : ''}${persons}${owner}`, alert: !e.owner && needsOwner(e) });
+function planRow(l: AgendaLine): WidgetRow {
+  const sub = [...(l.sub ?? []), l.until ?? ''].filter(Boolean).join(' · ');
+  const link = ROW_LINK[l.icon];
+  const who = l.who ? PERSONS[l.who] : undefined;
+  return { ic: ICON[l.icon], main: l.main ?? l.text, ...(l.time ? { t: l.time } : {}), ...(sub ? { sub } : {}), ...(who ? { c: who.color } : {}), ...(l.alert ? { alert: true } : {}), ...(link ? { link } : {}) };
+}
+
+/** Plan ab `from`: je Tag erst Ganztägiges (Reihenfolge der Wochenkarte), dann Termine nach Uhrzeit, zuletzt die Mahlzeit. */
+export function widgetPlan(cal: Calendar, from: string): WidgetPlan {
+  const byDate = new Map(agenda(cal, from, addDays(from, PLAN_DAYS - 1)).map((g) => [g.date, g.lines]));
+  const days: WidgetPlanDay[] = [];
+  for (let i = 0; i < PLAN_DAYS; i++) {
+    const date = addDays(from, i);
+    const lines = byDate.get(date) ?? [];
+    const rows = [...lines.filter((l) => !l.time), ...lines.filter((l) => l.time).sort((a, b) => (a.time ?? '').localeCompare(b.time ?? ''))].map(planRow);
+    const meal = mealOn(cal.items, date);
+    if (meal) rows.push({ ic: 'meal', main: meal.title || 'Mahlzeit', link: 'meals' });
+    const more = rows.length - ROW_CAP;
+    days.push({ date, cov: cal.day(date).coverage, rows: rows.slice(0, ROW_CAP), ...(more > 0 ? { more } : {}) });
   }
-  for (const i of d.info) lines.push({ text: `${evText(i, date)}${i.away ? ' (auswärts)' : ''}` });
-  for (const t of d.tasks.filter((x) => !x.done)) lines.push({ text: `Aufgabe: ${t.title ?? ''}${t.owner ? ` (${ownerNames(t)})` : ''}`, link: 'tasks' }); // überfällig zeigt die Zusammenfassungszeile
-  for (const b of d.birthdays) lines.push({ text: `Geburtstag: ${b.title ?? ''}`, link: 'birthdays' });
-  if (!lines.length) lines.push({ text: `${isToday ? 'Heute' : 'Morgen'} nichts Besonderes.` });
-  return { date, head, who, whoNote, cov: d.coverage, lines: lines.slice(0, HOME_LINE_CAP) };
+  return { from, days };
 }
 
 /** Daten für das Homescreen-Widget (und Android Auto). Reine Funktion, damit sie testbar bleibt. */
@@ -152,7 +151,7 @@ export function buildWidgetData(cal: Calendar, today: string, now: Date, style: 
   for (let i = 0; i < HORIZON; i++) {
     const date = addDays(today, i);
     const d = cal.day(date);
-    days.push({ date, n: countDay(d), cov: d.coverage });
+    days.push({ date, n: countDay(d), cov: d.coverage, ...(d.workday ? {} : { off: true }) });
     entries.push(...dayEntries(d));
   }
   if (entries.length > MAX_ENTRIES) entries.length = MAX_ENTRIES;
@@ -171,8 +170,6 @@ export function buildWidgetData(cal: Calendar, today: string, now: Date, style: 
     .map((t) => ({ title: t.title ?? 'Aufgabe', due: t.start, late: t.start < today, color: t.owner ? PERSONS[t.owner].color : '' }));
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
-  const home = [homeDay(cal, today, today), homeDay(cal, addDays(today, 1), today)];
-  const win = weekWindow(today);
-  const week = agenda(cal, win.from, win.to).map((g) => ({ date: g.date, head: g.head, lines: g.lines.slice(0, HOME_LINE_CAP).map((l) => ({ text: l.text, ...(l.alert ? { alert: true } : {}), ...(AGENDA_LINK[l.icon] ? { link: AGENDA_LINK[l.icon] } : {}) })) }));
-  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, noteN: openNoteCount(cal.items, me), shop, taskList, taskN: tasks.length, taskToday, taskOverdue, home, weekTitle: win.title, week };
+  const plans = [widgetPlan(cal, today), widgetPlan(cal, addDays(today, 1))];
+  return { style, scaleNothing: scales.nothing, scaleStandard: scales.standard, scaleCircle: scales.circle, updated: `Stand ${hh}:${mm}`, days, entries, shopN, noteN: openNoteCount(cal.items, me), shop, taskList, taskN: tasks.length, taskToday, taskOverdue, at: now.getTime(), plans };
 }

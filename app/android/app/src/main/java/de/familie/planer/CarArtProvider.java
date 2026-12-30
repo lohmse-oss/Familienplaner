@@ -43,26 +43,49 @@ public class CarArtProvider extends ContentProvider {
         if (!dir.exists() && !dir.mkdirs()) throw new FileNotFoundException();
         String version = uri.getQueryParameter("v");
         File f = new File(dir, (path + "_" + (version != null ? version : "")).replaceAll("[^A-Za-z0-9_.-]", "_") + ".png");
-        if (!f.exists()) {
-            Bitmap b = CarArt.render(getContext(), path);
-            try (FileOutputStream out = new FileOutputStream(f)) {
-                b.compress(Bitmap.CompressFormat.PNG, 100, out);
-            } catch (Exception e) {
-                throw new FileNotFoundException(e.getMessage());
-            } finally {
-                b.recycle();
+        // Das Auto fragt viele Bilder gleichzeitig an (Binder-Threads): Zeichnen und Aufräumen nacheinander,
+        // und erst in eine Hilfsdatei schreiben – sonst liest ein zweiter Aufruf ein halb geschriebenes Bild.
+        synchronized (LOCK) {
+            if (!f.exists()) {
+                File tmp = new File(dir, f.getName() + ".tmp");
+                Bitmap b = null;
+                try {
+                    b = CarArt.render(getContext(), path);
+                    try (FileOutputStream out = new FileOutputStream(tmp)) {
+                        b.compress(Bitmap.CompressFormat.PNG, 100, out);
+                    }
+                    if (!tmp.renameTo(f)) throw new FileNotFoundException("Bild nicht speicherbar");
+                } catch (FileNotFoundException e) {
+                    tmp.delete();
+                    throw e;
+                } catch (Exception e) {
+                    tmp.delete();
+                    throw new FileNotFoundException(e.getMessage());
+                } finally {
+                    if (b != null) b.recycle();
+                }
+                trimCache(dir, f);
             }
-            trimCache(dir, f);
+            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
         }
-        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
-    /** Alte Bilder aufräumen (älter als 2 Tage oder mehr als 300 Dateien). */
+    private static final Object LOCK = new Object();
+
+    /** Alte Bilder aufräumen: älter als 2 Tage; bei mehr als 300 Dateien zusätzlich die ältesten. */
     private static void trimCache(File dir, File keep) {
         File[] files = dir.listFiles();
         if (files == null) return;
         long cut = System.currentTimeMillis() - 2L * 24 * 3600 * 1000;
-        for (File f : files) if (!f.equals(keep) && (f.lastModified() < cut || files.length > 300)) f.delete();
+        java.util.List<File> rest = new java.util.ArrayList<>();
+        for (File f : files) {
+            if (f.equals(keep)) continue;
+            if (f.lastModified() < cut) f.delete();
+            else rest.add(f);
+        }
+        if (rest.size() <= 300) return;
+        java.util.Collections.sort(rest, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (int i = 0; i < rest.size() - 300; i++) rest.get(i).delete();
     }
 
     @Override

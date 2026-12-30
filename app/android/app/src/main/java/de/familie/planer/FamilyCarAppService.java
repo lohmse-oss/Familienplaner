@@ -2,7 +2,6 @@ package de.familie.planer;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import androidx.annotation.NonNull;
 import androidx.car.app.CarAppService;
@@ -37,8 +36,8 @@ public class FamilyCarAppService extends CarAppService {
     @NonNull
     @Override
     public HostValidator createHostValidator() {
-        // Debug-Builds dürfen auch den Desktop Head Unit (Test-Host) bedienen
-        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) return HostValidator.ALLOW_ALL_HOSTS_VALIDATOR;
+        // Der Plan ist privat: nur die bekannten Auto-Hosts (Android Auto, Automotive) dürfen sich verbinden.
+        // Das gilt auch für die Debug-APK – sie ist die Variante, die tatsächlich auf den Handys läuft.
         return new HostValidator.Builder(getApplicationContext()).addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample).build();
     }
 
@@ -61,7 +60,8 @@ public class FamilyCarAppService extends CarAppService {
         if (days == null) return -1;
         String today = todayIso();
         for (int i = 0; i < days.length(); i++) {
-            if (today.equals(days.optJSONObject(i).optString("date"))) return i;
+            JSONObject d = days.optJSONObject(i);
+            if (d != null && today.equals(d.optString("date"))) return i;
         }
         return -1;
     }
@@ -97,10 +97,25 @@ public class FamilyCarAppService extends CarAppService {
 
     /** App auf dem Handy öffnen (nur geparkt möglich) mit Direktlink. */
     static void openApp(CarContext ctx, String uri) {
-        Intent i = new Intent(ctx, MainActivity.class);
-        i.setData(Uri.parse(uri));
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        ctx.startCarApp(i);
+        // Das Auto darf keine Handy-Activity starten (startCarApp erlaubt nur den eigenen CarAppService).
+        // Versuchen, was das System zulässt – und sonst einen Hinweis im Auto zeigen statt abzustürzen.
+        try {
+            Intent i = new Intent(ctx, MainActivity.class);
+            i.setData(Uri.parse(uri));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+        } catch (Exception e) {
+            try {
+                androidx.car.app.CarToast.makeText(ctx, "Bitte auf dem Handy öffnen", androidx.car.app.CarToast.LENGTH_LONG).show();
+            } catch (Exception ignored) {
+                // kein Hinweis möglich
+            }
+        }
+    }
+
+    /** Reihen brauchen einen Titel – leere Texte würden die Vorlage ungültig machen. */
+    static String title(String s) {
+        return s == null || s.trim().isEmpty() ? "(ohne Titel)" : s;
     }
 
     static class FamilyCarSession extends Session {
@@ -132,6 +147,7 @@ public class FamilyCarAppService extends CarAppService {
                 String[] rel = {"Heute", "Morgen", "Übermorgen"};
                 for (int i = 0; i < 3 && from + i < days.length(); i++) {
                     JSONObject d = days.optJSONObject(from + i);
+                    if (d == null) continue;
                     String date = d.optString("date");
                     int n = d.optInt("n", 0);
                     String title = (idx >= 0 ? rel[i] + " · " : "") + dayLabel(date);
@@ -200,7 +216,7 @@ public class FamilyCarAppService extends CarAppService {
                     String detail = e.optString("detail", "");
                     String sub = detail.isEmpty() ? kl : (kl.isEmpty() ? detail : kl + " · " + detail);
                     list.addItem(new Row.Builder()
-                            .setTitle((time.isEmpty() ? "" : time + "  ") + e.optString("title", ""))
+                            .setTitle(title((time.isEmpty() ? "" : time + "  ") + e.optString("title", "")))
                             .addText(sub)
                             .setOnClickListener(() -> openApp(carContext, "de.familie.planer://day/" + date))
                             .build());

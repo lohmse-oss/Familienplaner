@@ -2,7 +2,6 @@ package de.familie.planer;
 
 import android.app.PendingIntent;
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
 import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.browse.MediaBrowser;
@@ -82,11 +81,11 @@ public class FamilyMediaBrowserService extends MediaBrowserService {
     @Override
     public BrowserRoot onGetRoot(String clientPackageName, int clientUid, Bundle rootHints) {
         // Der Plan ist privat: nur Android Auto, Google-Assistent/System und die App selbst dürfen den Baum lesen.
-        // Debug-Builds (die Sideload-APK) lassen alle zu, damit Test-Hosts wie die DHU nicht scheitern.
-        boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        // Das gilt auch für die Debug-APK (die Variante, die tatsächlich auf den Handys läuft); der Test-Host DHU
+        // verbindet sich ebenfalls über die Android-Auto-App.
         boolean known = clientUid == Process.SYSTEM_UID || getPackageName().equals(clientPackageName);
         for (String h : AUTO_HOSTS) known |= h.equals(clientPackageName);
-        if (!debuggable && !known) return null;
+        if (!known) return null;
         // Bilder (content://…carart/) für den Host lesbar machen
         try {
             Uri base = new Uri.Builder().scheme("content").authority(getPackageName() + ".carart").build();
@@ -234,7 +233,7 @@ public class FamilyMediaBrowserService extends MediaBrowserService {
     /** Datenstand – ändert sich mit jedem Abgleich, damit das Auto neue Bilder lädt. */
     private static String version(JSONObject root) {
         if (root == null) return "0";
-        return Integer.toHexString((root.optString("updated", "") + root.optString("days", "").length() + root.optInt("shopN") + root.optInt("taskN")).hashCode());
+        return Integer.toHexString(root.toString().hashCode());
     }
 
     private Uri art(String path, String v) {

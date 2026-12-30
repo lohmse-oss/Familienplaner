@@ -26,6 +26,15 @@ android {
             keyPassword 'android'
         }
     }
+    testOptions {
+        unitTests {
+            includeAndroidResources = true // Layouts und Symbole des Widgets im Test verfügbar
+            all {
+                // optional: -Pwidget.preview.dir=<Ordner> schreibt die gezeichneten Kacheln als PNG
+                systemProperty 'widget.preview.dir', project.findProperty('widget.preview.dir') ?: ''
+            }
+        }
+    }
     buildTypes {
         debug {
             signingConfig signingConfigs.familie
@@ -58,11 +67,16 @@ dependencies {
     implementation project(':capacitor-android')
     // Hintergrund-Abgleich: Hinweise, wenn der Partner etwas einträgt
     implementation "androidx.work:work-runtime:2.9.1"
+    // Standard-Widget: scrollbare Liste ohne eigenen RemoteViewsService (RemoteViewsCompat, alle Android-Versionen)
+    implementation "androidx.core:core-remoteviews:1.1.0"
     // Android Auto: Template-App (CarAppService, nur geparkt) – 1.4.0 ist die letzte Version, die mit compileSdk 34 baut
     implementation "androidx.car.app:app:1.4.0"
     // car.app bringt guava nur als runtime-Abhängigkeit mit; WorkManager braucht ListenableFuture aber schon beim Kompilieren
     implementation "com.google.guava:guava:31.1-android"
     testImplementation "junit:junit:$junitVersion"
+    // Widget-Test: baut die Kachel wie der Launcher auf (ohne Gerät) – siehe WidgetRenderTest
+    testImplementation "org.robolectric:robolectric:4.13"
+    testImplementation "androidx.test:core:1.5.0"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')

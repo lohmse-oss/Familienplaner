@@ -267,7 +267,7 @@ export function EditSheet({ initial, onClose, onCopy }: { initial: Partial<Item>
               value={[d.recur ?? '']}
               onChange={(v) => set({ recur: (v[0] || undefined) as Recur | undefined, end: d.start })}
             />
-            {d.recur && d.end <= d.start && <p class="hint">Ohne Enddatum wiederholt sich der Termin bis zum Anzeigelimit (400 Tage ab erstem Vorkommen).</p>}
+            {d.recur && d.end <= d.start && <p class="hint">Ohne Enddatum wiederholt sich der Termin unbegrenzt.</p>}
             {!readOnly && (
               <>
                 <label>Einladung an E-Mail senden (optional)</label>

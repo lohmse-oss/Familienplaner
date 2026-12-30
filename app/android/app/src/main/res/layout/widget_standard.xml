@@ -1,128 +1,183 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Familienplaner "Heute (Standard)": moderne Text-Kachel mit Icons – nur RemoteViews-erlaubte Views (LinearLayout/TextView/ImageView). -->
+<!-- Familienplaner "Heute (Standard)": Tagesplan-Kachel.
+     Kopf: große Tageszahl, Wochentag, Monat/KW, rechts Zähler (Einkauf, Aufgaben, Notizen) und „+“.
+     Wochenstreifen: sieben Tage mit Betreuungs-Ampel als Ring (ab mittlerer Höhe).
+     Liste: scrollbarer Plan der nächsten Tage – Farbbalken der Person, Uhrzeit oder Symbol, Titel und Zusatz.
+     Nur RemoteViews-erlaubte Views (LinearLayout/FrameLayout/TextView/ImageView/ListView). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root_std"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:paddingStart="14dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp">
 
     <LinearLayout
+        android:id="@+id/w_top"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <ImageView
-            android:id="@+id/widget_icon"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:contentDescription="@string/widget_standard_name"
-            android:src="@drawable/ic_stat_family" />
-
         <TextView
-            android:id="@+id/widget_title"
+            android:id="@+id/w_daynum"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="Familienplaner"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+            android:fontFamily="@font/doto_semibold"
+            android:includeFontPadding="false"
+            android:textSize="38sp" />
 
-        <TextView
-            android:id="@+id/widget_updated"
+        <LinearLayout
+            android:id="@+id/w_datebox"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
             android:layout_weight="1"
-            android:gravity="end"
-            android:textSize="12sp" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/w_weekday"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.12"
+                android:singleLine="true"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/w_month"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/w_chip_shop"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="9dp"
+            android:paddingEnd="10dp">
+
+            <ImageView
+                android:id="@+id/w_chip_shop_ic"
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:contentDescription="@string/widget_standard_shop"
+                android:src="@drawable/ic_w_cart" />
+
+            <TextView
+                android:id="@+id/w_chip_shop_n"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:includeFontPadding="false"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/w_chip_tasks"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="9dp"
+            android:paddingEnd="10dp">
+
+            <ImageView
+                android:id="@+id/w_chip_tasks_ic"
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:contentDescription="@string/widget_standard_tasks"
+                android:src="@drawable/ic_w_task" />
+
+            <TextView
+                android:id="@+id/w_chip_tasks_n"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:includeFontPadding="false"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/w_chip_notes"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="9dp"
+            android:paddingEnd="10dp">
+
+            <ImageView
+                android:id="@+id/w_chip_notes_ic"
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:contentDescription="@string/widget_standard_notes"
+                android:src="@drawable/ic_w_note" />
+
+            <TextView
+                android:id="@+id/w_chip_notes_n"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:includeFontPadding="false"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/w_add"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="6dp"
+            android:contentDescription="@string/widget_standard_add"
+            android:padding="7dp"
+            android:src="@drawable/ic_w_plus" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/widget_today"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:textSize="14sp" />
-
-    <!-- Inhalt der Startseite (Heute/Morgen + Rest der Woche): je Zeile ein antippbares TextView.
-         Füllt den Rest der Höhe, damit die untere Reihe immer sichtbar bleibt. -->
+    <!-- Wochenstreifen: sieben Zellen (widget_std_cell), per addView eingehängt -->
     <LinearLayout
-        android:id="@+id/widget_home"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:layout_marginTop="4dp"
-        android:orientation="vertical" />
-
-    <LinearLayout
+        android:id="@+id/w_strip"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal" />
 
-        <ImageView
-            android:id="@+id/widget_ic_shop"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:contentDescription="@string/widget_standard_shop"
-            android:src="@drawable/ic_shortcut_cart" />
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="2dp"
+        android:layout_weight="1">
 
-        <TextView
-            android:id="@+id/widget_shop"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:textSize="13sp" />
+        <ListView
+            android:id="@+id/w_list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:divider="@null"
+            android:dividerHeight="0dp"
+            android:listSelector="@android:color/transparent"
+            android:scrollbars="none" />
 
         <TextView
-            android:id="@+id/widget_spacer"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
+            android:id="@+id/w_empty"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
             android:textSize="13sp" />
-
-        <ImageView
-            android:id="@+id/widget_ic_notes"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:contentDescription="@string/widget_standard_notes"
-            android:src="@drawable/ic_widget_note" />
-
-        <TextView
-            android:id="@+id/widget_notes"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/widget_spacer2"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:textSize="13sp" />
-
-        <ImageView
-            android:id="@+id/widget_ic_tasks"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:layout_marginStart="10dp"
-            android:contentDescription="@string/widget_standard_tasks"
-            android:src="@drawable/ic_shortcut_task" />
-
-        <TextView
-            android:id="@+id/widget_tasks"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:textSize="13sp" />
-    </LinearLayout>
+    </FrameLayout>
 </LinearLayout>

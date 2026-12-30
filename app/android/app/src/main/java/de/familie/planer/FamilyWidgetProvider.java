@@ -117,7 +117,8 @@ public class FamilyWidgetProvider extends AppWidgetProvider {
     static int todayIndex(JSONArray days) {
         String today = new SimpleDateFormat("yyyy-MM-dd", Locale.GERMANY).format(new Date());
         for (int i = 0; i < days.length(); i++) {
-            if (today.equals(days.optJSONObject(i).optString("date"))) return i;
+            JSONObject d = days.optJSONObject(i);
+            if (d != null && today.equals(d.optString("date"))) return i;
         }
         return -1;
     }

@@ -25,6 +25,7 @@ daraus folgt eine schlanke Pyramide: viele Unit-Tests der Kernlogik, wenige aber
 | Integration (Sync/Worker) | `cd worker && npm test` (echtes SQLite) | lokal vor Worker-Änderungen, CI: eigener Job in `test.yml` |
 | E2E (UI-Flows, jsdom) | `cd app && npm test` (`app.e2e.test.ts`, inkl. Monkeytest) | lokal + CI |
 | Build/Install | `cd app && npm run build` + CI: `gradlew assembleDebug` | jeder Push auf `main`/Tags |
+| Widget (ohne Gerät) | `cd app/android && ./gradlew testDebugUnitTest` – `WidgetRenderTest` (Robolectric) baut das Standard-Widget wie der Launcher auf: alle Stile/Größen, Folgetag, veralteter Stand, defekte Daten; `-Pwidget.preview.dir=<Ordner>` schreibt PNGs | jeder Push/PR (`test.yml`, Job `widget`) |
 | CI-Gate | `.github/workflows/test.yml`: app (typecheck + Tests + Coverage-Schwelle `src/core/**`: 95 % Stmts/Lines/Funcs, 85 % Branches), worker (typecheck + Tests), Secret-Scan (`scripts/check-secrets.mjs`) | jeder PR und Push auf `main` |
 | Manuell (Gerät) | Checkliste: Widget, Android Auto, Dark Mode, Hintergrund-Sync, Lesezugriff (Ida), App-Update ohne Datenverlust | vor jedem Release |
 

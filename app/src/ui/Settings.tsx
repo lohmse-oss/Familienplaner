@@ -155,7 +155,7 @@ export function Settings({ focus }: { focus?: string }) {
           value={[String(settings.widgetScale.nothing)]}
           onChange={(v) => updateSettings({ widgetScale: { ...settings.widgetScale, nothing: Number(v[0]) } })}
         />
-        <label>Schriftgröße: „Heute (Standard)“ (Text-Kachel)</label>
+        <label>Schriftgröße: „Heute (Standard)“ (Tagesplan)</label>
         <Chips<string>
           options={['0.75', '1', '1.25', '1.5', '1.75', '2'].map((s) => ({ value: s, label: `${Math.round(Number(s) * 100)} %` }))}
           value={[String(settings.widgetScale.standard)]}
@@ -167,7 +167,7 @@ export function Settings({ focus }: { focus?: string }) {
           value={[String(settings.widgetScale.circle)]}
           onChange={(v) => updateSettings({ widgetScale: { ...settings.widgetScale, circle: Number(v[0]) } })}
         />
-        <p class="hint">Zwei Widget-Designs: „Familienplaner Heute“ (Nothing-Stil: Kreise mit Zahlen) und „Familienplaner Heute (Standard)“ (Text-Kachel). Hinzufügen: Homescreen lange drücken → Widgets. Hintergrund und Schriftgröße gelten je Design separat.</p>
+        <p class="hint">Zwei Widget-Designs: „Familienplaner Heute“ (Nothing-Stil: Kreise mit Zahlen) und „Familienplaner Heute (Standard)“ (Tagesplan: Wochenstreifen mit Betreuungs-Ampel und scrollbare Liste der nächsten Tage – am schönsten ab 4×3). Hinzufügen: Homescreen lange drücken → Widgets. Hintergrund und Schriftgröße gelten je Design separat.</p>
       </Group>
 
       <Group icon="year" title="Feiertage & Ferien" summary={`Sachsen · Stand ${fmt(hd.fetchedAt)}`}>

@@ -38,6 +38,13 @@ public final class PartnerSync {
 
     private PartnerSync() {}
 
+    /** Fehler, bei dem ein sofortiger neuer Versuch nichts bringt (Adresse ungültig, Anfrage abgelehnt). */
+    static final class PermanentException extends IOException {
+        PermanentException(String message) {
+            super(message);
+        }
+    }
+
     public static void schedule(Context ctx) {
         Constraints constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
         PeriodicWorkRequest req = new PeriodicWorkRequest.Builder(PartnerSyncWorker.class, 15, TimeUnit.MINUTES)
@@ -50,7 +57,12 @@ public final class PartnerSync {
     public static JSONObject fetch(String server, String code, long since) throws IOException {
         HttpURLConnection c = null;
         try {
-            URL url = new URL(server.replaceAll("/+$", "") + "/api/sync");
+            URL url;
+            try {
+                url = new URL(server.replaceAll("/+$", "") + "/api/sync");
+            } catch (java.net.MalformedURLException e) {
+                throw new PermanentException("Adresse ungültig");
+            }
             c = (HttpURLConnection) url.openConnection();
             c.setRequestMethod("POST");
             c.setConnectTimeout(15000);
@@ -64,6 +76,7 @@ public final class PartnerSync {
             }
             int status = c.getResponseCode();
             if (status == 401) throw new SecurityException("Familiencode falsch");
+            if (status >= 400 && status < 500 && status != 408 && status != 429) throw new PermanentException("HTTP " + status);
             if (status != 200) throw new IOException("HTTP " + status);
             StringBuilder sb = new StringBuilder();
             try (InputStream in = c.getInputStream(); BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
@@ -106,9 +119,10 @@ public final class PartnerSync {
         return out;
     }
 
-    public static void notifyChanges(Context ctx, List<JSONObject> changes) {
-        if (changes.isEmpty()) return;
-        if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return;
+    /** @return true, wenn der Hinweis angezeigt wurde oder es nichts zu melden gab. */
+    public static boolean notifyChanges(Context ctx, List<JSONObject> changes) {
+        if (changes.isEmpty()) return true;
+        if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return false;
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(CHANNEL, "Änderungen vom Partner", NotificationManager.IMPORTANCE_DEFAULT);
@@ -139,8 +153,9 @@ public final class PartnerSync {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT);
         try {
             NotificationManagerCompat.from(ctx).notify((int) (System.currentTimeMillis() / 1000L), b.build());
+            return true;
         } catch (SecurityException ignored) {
-            // Berechtigung fehlt – kein Hinweis möglich
+            return false; // Berechtigung fehlt – kein Hinweis möglich
         }
     }
 }

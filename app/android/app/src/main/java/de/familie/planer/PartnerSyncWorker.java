@@ -25,6 +25,10 @@ public class PartnerSyncWorker extends Worker {
         String me = sp.getString("me", "");
         if (server.length() == 0 || code.length() == 0) return Result.success();
 
+        // Hinweise aus: nichts abrufen. Der Stand „seen“ bleibt stehen, damit die App die Änderungen
+        // beim nächsten Öffnen selbst als Hinweis zeigt.
+        if (!sp.getBoolean("notify", true)) return Result.success();
+
         long seen = sp.getLong("seen", 0);
         try {
             JSONObject res = PartnerSync.fetch(server, code, seen);
@@ -34,16 +38,19 @@ public class PartnerSyncWorker extends Worker {
                 sp.edit().putLong("seen", rev).apply();
                 return Result.success();
             }
-            if (sp.getBoolean("notify", true)) {
-                List<JSONObject> changes = PartnerSync.partnerChanges(res.getJSONArray("items"), me);
-                PartnerSync.notifyChanges(ctx, changes);
-            }
-            if (rev > seen) sp.edit().putLong("seen", rev).apply();
+            List<JSONObject> changes = PartnerSync.partnerChanges(res.getJSONArray("items"), me);
+            // Nur als gesehen merken, wenn der Hinweis wirklich angezeigt wurde (oder es nichts zu melden gab).
+            // Sonst zeigt die App die Änderungen beim nächsten Öffnen selbst.
+            boolean shown = PartnerSync.notifyChanges(ctx, changes);
+            if (shown && rev > seen) sp.edit().putLong("seen", rev).apply();
             return Result.success();
         } catch (SecurityException e) {
             return Result.success(); // falscher Code: nicht ständig neu versuchen
+        } catch (PartnerSync.PermanentException e) {
+            return Result.success(); // Adresse falsch oder Anfrage abgelehnt: der nächste reguläre Lauf versucht es wieder
         } catch (IOException e) {
-            return Result.retry();
+            // Netzfehler: ein paar Mal zügig wiederholen, dann auf den nächsten regulären Lauf warten
+            return getRunAttemptCount() < 3 ? Result.retry() : Result.success();
         } catch (Exception e) {
             return Result.failure();
         }
